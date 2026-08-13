@@ -1,0 +1,25 @@
+[project]
+name = "airfoil-surrogate"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "alejandro-lopez-ortega", email = "alopezor@protonmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "aerosandbox>=4.2.8",
+    "neuralfoil>=0.3.3",
+    "numpy>=2.4.4",
+    "torch>=2.13.0",
+]
+
+[project.scripts]
+airfoil-surrogate = "airfoil_surrogate:main"
+
+[[tool.uv.index]]
+url = "https://download.pytorch.org/whl/cu130"
+
+[build-system]
+requires = ["uv_build>=0.12.3,<0.13.0"]
+build-backend = "uv_build"

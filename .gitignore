@@ -1,0 +1,14 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+# Added by ALO 08/12/2026
+data/raw
+data/processed
+.ipynb_checkpoints
+mlruns/
+# Virtual environments
+.venv
