@@ -10,5 +10,7 @@ data/raw
 data/processed
 .ipynb_checkpoints
 mlruns/
+git_token*
 # Virtual environments
 .venv
+

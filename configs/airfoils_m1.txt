@@ -1,0 +1,21 @@
+n0012.dat   #symmetric - reference
+sc20402.dat  #thinner airfoil in database
+fx79w660a.dat  #thicker airfoil in database
+sc21006.dat    #negative camber
+naca0008.dat   #0 camber
+m7.dat          #0.05 camber
+e423.dat        #0.1 camber
+goe531.dat      #0.147 camber
+ht22.dat        #reflexed profile
+rc0864c.dat     #propeller section
+sc20610.dat     #supercritical section
+fx79w470a.dat   #blunt profile
+e836.dat        #hydrofoil
+clarky.dat      #clark Y profile
+drgnfly.dat     #dragonfly canard
+naca23012.dat   #famous naca
+naca0021.dat    #thick naca
+b737a.dat       #boeing 737 at root
+b737c.dat       #boeing 737 midspan
+b737d.dat       #boeing 737 outboard
+
