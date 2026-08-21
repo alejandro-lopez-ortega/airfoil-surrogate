@@ -12,12 +12,38 @@ Two entry points:
 
 Both return (rows, meta). `rows` has exactly one entry per REQUESTED alpha,
 converged or not -- cases are never silently dropped.
+
+--- 2026-08-21: what changed and why ---
+
+1. ALPHA PARTITIONING. The sweep is split at zero and marched OUTWARD:
+   ASEQ over the non-negative alphas, INIT, ASEQ over the negatives in
+   descending order. No point inherits a boundary-layer state from 20 deg
+   away. Verified: PACC keeps accumulating across INIT.
+
+2. THE ALPHA ARRAY IS THE CONTRACT. The old code reconstructed
+   (a_start, a_end, a_step) from the array and handed those to XFOIL. That
+   round-trip is lossy for a non-uniform grid: XFOIL would compute a
+   DIFFERENT set of alphas than the ones the parser then looks up, every key
+   would miss, and the result is 100% non-convergence with exit code 0.
+   `_aseq` now raises on a non-uniform segment instead.
+
+3. COLD-START RETRY. Measured, not assumed: on e423 the marched and
+   cold-started solutions at alpha=8.0 and 9.0 agree to 5 decimals, INCLUDING
+   the 9.0 that was marched through a failed 8.5. Warm-start path affects
+   WHETHER XFOIL converges, not WHAT it converges to. So a cold-start retry
+   is a label correction that costs nothing in consistency.
+
+4. PANEL COUNT IS EXPLICIT. Measured on e423: N=160 -> CL(8.0)=1.8422 vs
+   N=200 -> CL(8.4220... ) differ by ~0.6%, same sign at both alphas. That is
+   truncation error, not noise. Panel count therefore CANNOT vary within a
+   dataset, and must never be used as a retry lever -- a recovered point at a
+   different N would carry a systematic offset correlated with difficulty.
+   One N for the whole run, chosen by the convergence study.
 """
 
 from __future__ import annotations
 
 import os
-import shutil
 import signal
 import subprocess
 import tempfile
@@ -30,7 +56,63 @@ import numpy as np
 AF_FILENAME = "af.dat"
 POLAR_FILENAME = "polar.txt"
 
-COEFF_KEYS = ("cl", "cd", "cdp", "cm", "top_xtr", "bot_xtr", "top_itr", "bot_itr")
+# Top_Itr / Bot_Itr in the PACC header are NOT iteration counts. They are the
+# transition NODE INDICES: Bot_Itr reads 160.0 at N=160 and 200.0 at N=200,
+# tracking the panel count exactly, and pairs with Bot_Xtr = 1.0 (transition
+# at the trailing edge = last node). Renamed on that evidence 2026-08-21.
+COEFF_KEYS = ("cl", "cd", "cdp", "cm", "top_xtr", "bot_xtr",
+              "top_trans_idx", "bot_trans_idx")
+
+
+# --------------------------------------------------------------------------
+# alpha handling
+# --------------------------------------------------------------------------
+
+def partition_alphas(alphas: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Split an alpha grid into the two sweeps, each in MARCH order.
+
+    up:   non-negative, ascending  (0 -> +15)
+    down: negative, descending     (-0.5 -> -5)
+
+    Both sweeps start near zero, where XFOIL converges most easily, and march
+    toward the extremes. Returned in the order XFOIL will visit them, which is
+    also the order the retry cascade walks.
+    """
+    a = np.asarray(alphas, dtype=float)
+    up = np.sort(a[a >= 0])
+    down = np.sort(a[a < 0])[::-1]
+    return up, down
+
+
+def _aseq(seg: np.ndarray) -> str:
+    """One XFOIL command for one uniformly-spaced segment, in march order.
+
+    ASEQ with a zero delta produces NO POINTS AND NO ERROR -- verified by hand
+    2026-08-21 with `ASEQ 8.5 8.5 0`. A single-point segment must therefore use
+    ALFA. This branch is what the cold-start retry and `preflight` both hit.
+    """
+    if seg.size == 1:
+        return f"ALFA {seg[0]:.4f}"
+    d = np.diff(seg)
+    if not np.allclose(d, d[0], atol=1e-9):
+        # A non-uniform grid cannot be expressed as one ASEQ. Fail loudly here
+        # rather than silently computing alphas the parser will never match.
+        # When M2 wants a finer grid near stall, emit a run of ALFA lines --
+        # PACC accumulates from ALFA exactly as it does from ASEQ.
+        raise ValueError(f"non-uniform alpha segment: {seg}")
+    return f"ASEQ {seg[0]:.4f} {seg[-1]:.4f} {d[0]:.4f}"
+
+
+def _pane_block(n_panels: int | None) -> str:
+    """Repaneling commands, to be issued AFTER the airfoil is loaded.
+
+    PPAR only changes the parameter; PANE applies it. The two blank lines back
+    out of the PPAR sub-menu (it re-prompts "Change what?" after the change and
+    again after showing the resulting parameters).
+    """
+    if n_panels is None:
+        return "PANE"
+    return f"PPAR\nN {int(n_panels)}\n\n\nPANE"
 
 
 # --------------------------------------------------------------------------
@@ -41,9 +123,7 @@ def build_keystrokes(
     *,
     geometry: str,
     re: float,
-    a_start: float,
-    a_end: float,
-    a_step: float,
+    alphas: np.ndarray,
     mach: float = 0.0,
     iters: int = 200,
     polar_file: str = POLAR_FILENAME,
@@ -61,6 +141,17 @@ def build_keystrokes(
     A missing blank line makes XFOIL sit at a prompt forever. It does not
     error. That is what the timeout in `run_polar` is for.
     """
+    up, down = partition_alphas(alphas)
+
+    blocks: list[str] = []
+    if up.size:
+        blocks.append(_aseq(up))
+    if down.size:
+        if blocks:
+            blocks.append("INIT")   # only BETWEEN sweeps, never before the first
+        blocks.append(_aseq(down))
+    sweeps = "\n".join(blocks)
+
     return f"""\
 PLOP
 G
@@ -73,7 +164,7 @@ ITER {iters}
 PACC
 {polar_file}
 
-ASEQ {a_start} {a_end} {a_step}
+{sweeps}
 
 
 QUIT
@@ -142,7 +233,7 @@ def _parse_polar_file(polar_path: Path) -> dict[float, dict[str, float]]:
     out: dict[float, dict[str, float]] = {}
     for line in lines[sep_idx + 1:]:
         parts = line.split()
-        # XFOIL 6.99 writes 9 columns; older builds write 7 (no Top/Bot_Itr).
+        # XFOIL 6.99 writes 9 columns; older builds write 7 (no transition idx).
         if len(parts) < 7:
             continue
         try:
@@ -153,6 +244,82 @@ def _parse_polar_file(polar_path: Path) -> dict[float, dict[str, float]]:
         row = dict(zip(COEFF_KEYS, values[1:]))
         out[alpha] = row
     return out
+
+
+# --------------------------------------------------------------------------
+# subprocess plumbing
+# --------------------------------------------------------------------------
+
+def _invoke(
+    keystrokes: str,
+    *,
+    cwd: str,
+    xfoil_bin: str | Path,
+    timeout_s: float,
+) -> dict[str, Any]:
+    """One XFOIL process. Never raises. Shared by the sweep and the retries."""
+    # GFORTRAN_UNBUFFERED_ALL: a pipe makes the Fortran runtime switch from
+    # line to block buffering, so a crash discards whatever is still in the
+    # buffer. Cheap insurance even though results come from the polar file.
+    env = {**os.environ, "GFORTRAN_UNBUFFERED_ALL": "y"}
+
+    timed_out = False
+    t0 = time.perf_counter()
+
+    # start_new_session gives XFOIL its own process group, so a timeout can
+    # kill the group rather than just the direct child.
+    proc = subprocess.Popen(
+        [str(xfoil_bin)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=cwd,
+        env=env,
+        start_new_session=True,
+    )
+    try:
+        _, stderr = proc.communicate(input=keystrokes, timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except ProcessLookupError:
+            pass                      # died between the timeout and the kill
+        _, stderr = proc.communicate()  # reap, so no zombie is left
+
+    return {
+        "exit_code": proc.returncode,
+        "timed_out": timed_out,
+        "runtime_s": time.perf_counter() - t0,
+        "stderr_tail": (stderr or "")[-500:],
+    }
+
+
+# --------------------------------------------------------------------------
+# retry planning
+# --------------------------------------------------------------------------
+
+def _failure_runs(seg: np.ndarray, converged: dict[float, Any]) -> list[list[float]]:
+    """Contiguous runs of non-converged alphas within one sweep, in march order.
+
+    Grouping into runs is what bounds the cost. An airfoil that converges
+    nowhere has ONE run per direction, so it gets one retry, fails it, and
+    stops -- fx79w470a never burns 34 s twice. An airfoil with two isolated
+    dropouts has two runs, and the second is not suppressed by the first.
+    """
+    runs: list[list[float]] = []
+    cur: list[float] = []
+    for a in seg:
+        if round(float(a), 3) in converged:
+            if cur:
+                runs.append(cur)
+                cur = []
+        else:
+            cur.append(float(a))
+    if cur:
+        runs.append(cur)
+    return runs
 
 
 # --------------------------------------------------------------------------
@@ -168,9 +335,12 @@ def run_polar(
     prepare: Callable[[Path], dict[str, Any]] | None = None,
     mach: float = 0.0,
     iters: int = 200,
+    n_panels: int | None = None,
     timeout_s: float = 90.0,
+    retry: bool = True,
+    retry_timeout_s: float = 15.0,
 ) -> tuple[list[dict], dict]:
-    """Run one alpha sweep. Returns (rows, meta).
+    """Run one alpha sweep, then cold-start retry the isolated failures.
 
     `prepare`, if given, is called with the temp directory before XFOIL runs
     and returns metadata. That is where file-based geometry writes its
@@ -180,98 +350,128 @@ def run_polar(
     Never raises on a failed case. A timeout, a crash, a garbage airfoil and
     a fully converged sweep all return the same shape; the difference is in
     the flags.
+
+    RETRY CASCADE. Within each sweep direction, for each contiguous run of
+    failures: cold-start the FIRST failed alpha in march order. If it
+    converges, advance to the next alpha in that run and cold-start it too.
+    Stop the run at the first cold-start failure -- that alpha has now failed
+    from a marched path AND a clean one, which is as close to a property of
+    (airfoil, alpha, Re) as this costs.
+
+    Retries use the SAME n_panels and the SAME iters as the sweep. Panel count
+    is not a retry lever: repaneling shifts CL by ~0.6% (measured on e423), so
+    a point recovered at a different N would carry a systematic offset
+    correlated with difficulty. Cold-starting changes only the initial guess,
+    and is known to reproduce marched values to 5 decimals.
     """
     alphas_arr = np.asarray(alphas, dtype=float)
     if alphas_arr.size == 0:
         raise ValueError("alphas cannot be empty")
-
-    a_start = float(alphas_arr[0])
-    a_end = float(alphas_arr[-1])
-    a_step = (
-        float((alphas_arr[-1] - alphas_arr[0]) / (len(alphas_arr) - 1))
-        if len(alphas_arr) > 1
-        else 0.0
-    )
 
     meta: dict[str, Any] = {
         "geometry": geometry.replace("\n", " ; "),
         "re": re,
         "mach": mach,
         "iters": iters,
+        "n_panels": n_panels,
         "n_requested": int(alphas_arr.size),
+        # min/max rather than [0]/[-1] so they stay true for an unsorted input.
+        # a_step is deliberately NOT recorded: it is only meaningful for a
+        # uniform grid, and a stale value would look authoritative.
+        "alpha_min": float(alphas_arr.min()),
+        "alpha_max": float(alphas_arr.max()),
         "xfoil_bin": str(xfoil_bin),
     }
 
+    up, down = partition_alphas(alphas_arr)
+
     with tempfile.TemporaryDirectory() as cwd:
         cwd_path = Path(cwd)
-        polar_path = cwd_path / POLAR_FILENAME
 
         if prepare is not None:
             meta.update(prepare(cwd_path))
 
+        # ---- main sweep -------------------------------------------------
         keystrokes = build_keystrokes(
-            geometry=geometry,
-            re=re,
-            a_start=a_start,
-            a_end=a_end,
-            a_step=a_step,
-            mach=mach,
-            iters=iters,
-            polar_file=POLAR_FILENAME,
+            geometry=geometry, re=re, alphas=alphas_arr,
+            mach=mach, iters=iters, polar_file=POLAR_FILENAME,
         )
-
-        # GFORTRAN_UNBUFFERED_ALL: a pipe makes the Fortran runtime switch from
-        # line to block buffering, so a crash discards whatever is still in the
-        # buffer. Cheap insurance even though results come from the polar file.
-        env = {**os.environ, "GFORTRAN_UNBUFFERED_ALL": "y"}
-
-        timed_out = False
-        t0 = time.perf_counter()
-
-        # start_new_session gives XFOIL its own process group, so a timeout can
-        # kill the group rather than just the direct child.
-        proc = subprocess.Popen(
-            [str(xfoil_bin)],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            cwd=cwd,
-            env=env,
-            start_new_session=True,
-        )
-        try:
-            _, stderr = proc.communicate(input=keystrokes, timeout=timeout_s)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            try:
-                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-            except ProcessLookupError:
-                pass                      # died between the timeout and the kill
-            _, stderr = proc.communicate()  # reap, so no zombie is left
-
-        runtime = time.perf_counter() - t0
+        run_info = _invoke(keystrokes, cwd=cwd, xfoil_bin=xfoil_bin,
+                           timeout_s=timeout_s)
 
         # Must happen inside the `with`: the temp dir goes away on exit.
-        converged = _parse_polar_file(polar_path)
+        converged = _parse_polar_file(cwd_path / POLAR_FILENAME)
+        via = {a: "march" for a in converged}
 
-    # The exit code is deliberately recorded but NOT used to decide success.
-    # This build can die on the way out having written a complete polar.
+        # ---- retry cascade ----------------------------------------------
+        n_attempted = 0
+        n_recovered = 0
+        retry_runtime = 0.0
+        retry_timeouts = 0
+
+        if retry and not run_info["timed_out"]:
+            attempt = 0
+            for seg in (up, down):
+                for run in _failure_runs(seg, converged):
+                    for alpha in run:
+                        attempt += 1
+                        n_attempted += 1
+                        polar_r = f"polar_retry_{attempt}.txt"
+
+                        # Single alpha -> _aseq emits ALFA, not a zero-delta
+                        # ASEQ. No INIT needed: a fresh process is a cold start.
+                        ks = build_keystrokes(
+                            geometry=geometry, re=re,
+                            alphas=np.array([alpha]),
+                            mach=mach, iters=iters, polar_file=polar_r,
+                        )
+                        info = _invoke(ks, cwd=cwd, xfoil_bin=xfoil_bin,
+                                       timeout_s=retry_timeout_s)
+                        retry_runtime += info["runtime_s"]
+                        if info["timed_out"]:
+                            retry_timeouts += 1
+
+                        hit = _parse_polar_file(cwd_path / polar_r)
+                        key = round(float(alpha), 3)
+                        if key in hit:
+                            converged[key] = hit[key]
+                            via[key] = "cold_retry"
+                            n_recovered += 1
+                        else:
+                            break   # stop THIS run; other runs still get theirs
+
     meta.update({
-        "exit_code": proc.returncode,
-        "timed_out": timed_out,
-        "runtime_s": round(runtime, 3),
+        # The exit code is deliberately recorded but NOT used to decide
+        # success. This build can die on the way out having written a
+        # complete polar.
+        "exit_code": run_info["exit_code"],
+        "timed_out": run_info["timed_out"],
+        "runtime_s": round(run_info["runtime_s"], 3),
+        "retry_runtime_s": round(retry_runtime, 3),
         "n_converged": len(converged),
-        "stderr_tail": (stderr or "")[-500:],
+        "n_retry_attempted": n_attempted,
+        "n_retry_recovered": n_recovered,
+        "n_retry_timeouts": retry_timeouts,
+        "stderr_tail": run_info["stderr_tail"],
     })
 
     rows: list[dict[str, Any]] = []
     for alpha in alphas_arr:
         key = round(float(alpha), 3)   # same rounding as the parser, or nothing matches
         hit = converged.get(key)
-        row: dict[str, Any] = {"alpha": float(alpha), "converged": hit is not None}
+        row: dict[str, Any] = {
+            "alpha": float(alpha),
+            # Per-row now: one invocation spans both directions.
+            "sweep": "up" if alpha >= 0 else "down",
+            "converged": hit is not None,
+            "converged_via": via.get(key),   # "march" | "cold_retry" | None
+            "n_panels": n_panels,
+        }
         for k in COEFF_KEYS:
-            row[k] = hit[k] if hit is not None else float("nan")
+            # .get, not [k]: a 7-column polar from an older build parses fine
+            # but lacks the transition indices, and a KeyError here would break
+            # this function's promise never to raise on a SUCCESSFUL case.
+            row[k] = hit.get(k, float("nan")) if hit is not None else float("nan")
         rows.append(row)
 
     return rows, meta
@@ -281,7 +481,8 @@ def run_polar(
 # entry points
 # --------------------------------------------------------------------------
 
-def run_polar_from_dat(dat_path: str | Path, re: float, alphas, **kwargs):
+def run_polar_from_dat(dat_path: str | Path, re: float, alphas,
+                       *, n_panels: int | None = None, **kwargs):
     """Sweep an airfoil read from a .dat file."""
     dat_path = Path(dat_path).resolve()
 
@@ -289,38 +490,52 @@ def run_polar_from_dat(dat_path: str | Path, re: float, alphas, **kwargs):
         info = _sanitize_dat(dat_path, cwd / AF_FILENAME)
         return {"dat_path": str(dat_path), "source": dat_path.name, **info}
 
-    # PANE re-panels onto XFOIL's standard ~160-point distribution. Without it
-    # the analysis partly encodes each file's digitisation quality rather than
-    # its shape -- UIUC point counts run from ~30 to ~660.
+    # PANE re-panels onto XFOIL's standard distribution. Without it the
+    # analysis partly encodes each file's digitisation quality rather than its
+    # shape -- UIUC point counts run from ~30 to ~660.
     return run_polar(
-        geometry=f"LOAD {AF_FILENAME}\nPANE",
-        re=re, alphas=alphas, prepare=prepare, **kwargs
+        geometry=f"LOAD {AF_FILENAME}\n{_pane_block(n_panels)}",
+        re=re, alphas=alphas, prepare=prepare, n_panels=n_panels, **kwargs
     )
 
 
-def run_polar_naca(designation: str, re: float, alphas, **kwargs):
+def run_polar_naca(designation: str, re: float, alphas,
+                   *, n_panels: int | None = None, **kwargs):
     """Sweep an internally generated NACA section, e.g. "0012".
 
-    No file, no sanitising, no PANE -- XFOIL's generator already produces
-    good paneling. This is the reference path: it exercises the binary and
-    the subprocess plumbing ONLY, so when it fails you know the parser and
-    the file handling are not to blame.
+    No file and no sanitising. This is the reference path: it exercises the
+    binary and the subprocess plumbing ONLY, so when it fails you know the
+    parser and the file handling are not to blame.
     """
+    geom = f"NACA {designation}"
+    if n_panels is not None:
+        geom += f"\n{_pane_block(n_panels)}"
     return run_polar(
-        geometry=f"NACA {designation}", re=re, alphas=alphas, **kwargs
+        geometry=geom, re=re, alphas=alphas, n_panels=n_panels, **kwargs
     )
 
 
-def preflight(xfoil_bin: str | Path, *, tol: float = 0.002) -> None:
-    """Abort a batch unless NACA 0012 at Re=1e6, alpha=5 gives CL = 0.5580.
+def preflight(xfoil_bin: str | Path, *, tol: float = 0.002,
+              n_panels: int | None = None) -> None:
+    """Abort a batch unless NACA 0012 at Re=1e6 gives CL(5 deg) = 0.5580.
 
     Run this before every batch. A run that starts wrong produces hundreds of
     plausible-looking rows, and you will not notice until the model does.
+
+    Sweeps [4, 5] rather than [5] alone so the check exercises ASEQ, which is
+    what the batch actually uses. A single-alpha preflight would only ever
+    test the ALFA path.
+
+    NOTE: the 0.5580 reference was measured at XFOIL's default paneling.
+    Passing n_panels here will shift CL by roughly the tolerance or more --
+    re-measure the reference before pinning a different N.
     """
-    rows, meta = run_polar_naca("0012", 1e6, [5.0], xfoil_bin=xfoil_bin)
-    if not rows[0]["converged"]:
+    rows, meta = run_polar_naca("0012", 1e6, [4.0, 5.0], xfoil_bin=xfoil_bin,
+                                n_panels=n_panels, retry=False)
+    row5 = next(r for r in rows if abs(r["alpha"] - 5.0) < 1e-9)
+    if not row5["converged"]:
         raise RuntimeError(f"preflight: alpha=5 did not converge. meta={meta}")
-    cl = rows[0]["cl"]
+    cl = row5["cl"]
     if abs(cl - 0.5580) > tol:
         raise RuntimeError(f"preflight: CL={cl:.4f}, expected 0.5580 +/- {tol}")
 
@@ -329,11 +544,17 @@ if __name__ == "__main__":
     import sys
 
     bin_path = sys.argv[1] if len(sys.argv) > 1 else "xfoil"
-    alphas = np.arange(0.0, 6.5, 1.0)
+    # Straddles zero, so this smoke-tests the partition, the INIT, and the
+    # blank lines in one shot.
+    alphas = np.arange(-5.0, 15.5, 0.5)
 
     rows, meta = run_polar_naca("0012", 1e6, alphas, xfoil_bin=bin_path)
-    print("internal NACA 0012:", meta["n_converged"], "/", meta["n_requested"])
+    print(f"NACA 0012: {meta['n_converged']}/{meta['n_requested']} converged "
+          f"({meta['n_retry_recovered']}/{meta['n_retry_attempted']} recovered "
+          f"by retry) in {meta['runtime_s']}s + {meta['retry_runtime_s']}s retry")
     for r in rows:
-        print(f"  a={r['alpha']:6.2f}  CL={r['cl']:8.4f}  CD={r['cd']:9.5f}  {r['converged']}")
+        if abs(r["alpha"]) in (1.5, 2.0, 2.5):   # the known dropouts
+            print(f"  a={r['alpha']:6.2f}  CL={r['cl']:8.4f}  "
+                  f"{r['converged']}  via={r['converged_via']}")
     
 

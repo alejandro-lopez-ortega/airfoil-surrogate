@@ -34,7 +34,8 @@ def load_airfoil_profiles(config_path: Path) -> list[str]:
     return profiles
 
 def run_m1(
-    re: float, alpha_min: float, alpha_max: float, alpha_step: float, out: Path, xfoil_bin: Path
+    re: float, alpha_min: float, alpha_max: float, alpha_step: float,
+    n_panels: int | None, no_retry: bool, out: Path, xfoil_bin: Path
 ):
     """Main logic for M1 computation."""
     # Ensure the parent directory exists (e.g., data/processed/)
@@ -64,7 +65,9 @@ def run_m1(
     for profile in profiles:
         print(f"Processing profile: {profile}")
         dat = Path(f"data/raw/uiuc/{profile}")
-        rows, meta = run_polar_from_dat(dat, re, alphas, xfoil_bin=xfoil_bin, timeout_s=120)
+        rows, meta = run_polar_from_dat(dat, re, alphas,
+                xfoil_bin=xfoil_bin, n_panels=n_panels,
+                retry=not no_retry, timeout_s=120)
         print(f"    {meta['n_converged']}/{meta['n_requested']} converged "
               f"in {meta['runtime_s']}s")
         for r in rows:
@@ -130,6 +133,9 @@ def main():
         required=False,
         help="Path to XFOIL binary",
     )
+    parser.add_argument("--n-panels", type=int, default=None)
+    parser.add_argument("--no-retry", action="store_true")
+
 
     args = parser.parse_args()
 
@@ -139,6 +145,8 @@ def main():
         alpha_min=args.alpha_min,
         alpha_max=args.alpha_max,
         alpha_step=args.alpha_step,
+        n_panels=args.n_panels,
+        no_retry=args.no_retry,
         out=args.out,
         xfoil_bin=resolve_xfoil_bin(args.xfoil_bin)
         )
