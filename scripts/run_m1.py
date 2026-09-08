@@ -1,21 +1,9 @@
 import argparse
 from pathlib import Path
-from airfoil_surrogate.xfoil import run_polar_from_dat, preflight
+from airfoil_surrogate.xfoil import run_polar_from_dat, preflight, resolve_xfoil_bin
 import numpy as np
-import os
-import tomllib
 import csv
 
-def resolve_xfoil_bin(cli_value: str | None = None) -> Path:
-    if cli_value:
-        return Path(cli_value).expanduser()
-    if env := os.environ.get("XFOIL_BIN"):
-        return Path(env).expanduser()
-    cfg = Path("configs/paths.toml")
-    if cfg.is_file():
-        with cfg.open("rb") as f:          # tomllib needs binary mode
-            return Path(tomllib.load(f)["xfoil_bin"]).expanduser()
-    raise SystemExit("No XFOIL binary configured. Set XFOIL_BIN or configs/paths.toml.")
 
 
 def load_airfoil_profiles(config_path: Path) -> list[str]:

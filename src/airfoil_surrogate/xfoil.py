@@ -48,6 +48,7 @@ import signal
 import subprocess
 import tempfile
 import time
+import tomllib
 from pathlib import Path
 from typing import Any, Callable
 
@@ -56,6 +57,12 @@ import numpy as np
 AF_FILENAME = "af.dat"
 POLAR_FILENAME = "polar.txt"
 
+# Session K decision, 2026-08-21. Fixed for the entire M2 dataset: N=160 gave
+# 0/20 hangs against 3/20 at N=200/260/320, truncation error is 0.07% of the
+# CL range, and it is the value the preflight 0.5580 reference was measured at.
+# Never varied within a dataset, never used as a retry lever.
+N_PANELS_DEFAULT = 160
+
 # Top_Itr / Bot_Itr in the PACC header are NOT iteration counts. They are the
 # transition NODE INDICES: Bot_Itr reads 160.0 at N=160 and 200.0 at N=200,
 # tracking the panel count exactly, and pairs with Bot_Xtr = 1.0 (transition
@@ -63,7 +70,23 @@ POLAR_FILENAME = "polar.txt"
 COEFF_KEYS = ("cl", "cd", "cdp", "cm", "top_xtr", "bot_xtr",
               "top_trans_idx", "bot_trans_idx")
 
+def resolve_xfoil_bin(cli_value: str | os.PathLike | None = None) -> Path:
+    """CLI arg > XFOIL_BIN env > configs/paths.toml. One resolver, one truth.
 
+    The TOML is looked up relative to the CWD first, then to the repo root, so
+    this works whether you run from the repo or from somewhere else.
+    """
+    if cli_value:
+        return Path(cli_value).expanduser()
+    if env := os.environ.get("XFOIL_BIN"):
+        return Path(env).expanduser()
+    here = Path("configs/paths.toml")
+    root = Path(__file__).resolve().parents[2] / "configs" / "paths.toml"
+    for cfg in (here, root):
+        if cfg.is_file():
+            with cfg.open("rb") as f:
+                return Path(tomllib.load(f)["xfoil_bin"]).expanduser()
+    raise SystemExit("No XFOIL binary configured. Set XFOIL_BIN or configs/paths.toml.")
 # --------------------------------------------------------------------------
 # alpha handling
 # --------------------------------------------------------------------------
@@ -541,19 +564,50 @@ def preflight(xfoil_bin: str | Path, *, tol: float = 0.002,
 
 
 if __name__ == "__main__":
-    import sys
+    import argparse
 
-    bin_path = sys.argv[1] if len(sys.argv) > 1 else "xfoil"
-    # Straddles zero, so this smoke-tests the partition, the INIT, and the
-    # blank lines in one shot.
-    alphas = np.arange(-5.0, 15.5, 0.5)
+    ap = argparse.ArgumentParser(
+        description="Reference-path checks for the XFOIL driver.")
+    ap.add_argument("--preflight", action="store_true",
+                    help="run the batch gate and exit 0/1")
+    ap.add_argument("--panel-scan", action="store_true",
+                    help="CL(5 deg) at several N; confirms PPAR/PANE is live")
+    ap.add_argument("--n-panels", type=int, default=N_PANELS_DEFAULT)
+    ap.add_argument("--xfoil-bin", default=None)
+    args = ap.parse_args()
+    xfoil_bin = resolve_xfoil_bin(args.xfoil_bin)
 
-    rows, meta = run_polar_naca("0012", 1e6, alphas, xfoil_bin=bin_path)
-    print(f"NACA 0012: {meta['n_converged']}/{meta['n_requested']} converged "
+    if args.preflight:
+        try:
+            preflight(xfoil_bin, n_panels=args.n_panels)
+        except RuntimeError as e:
+            print(f"PREFLIGHT FAIL  N={args.n_panels}  {e}")
+            raise SystemExit(1)
+        print(f"preflight OK  N={args.n_panels}  {xfoil_bin}")
+        raise SystemExit(0)
+
+    if args.panel_scan:
+        # If CL does not move with N, PPAR/PANE is a no-op on this path and
+        # preflight --n-panels gates nothing.
+        for n in (None, 60, 160, 320):
+            rows, _ = run_polar_naca("0012", 1e6, [4.0, 5.0],
+                                     xfoil_bin=xfoil_bin, n_panels=n,
+                                     retry=False)
+            r5 = next(r for r in rows if abs(r["alpha"] - 5.0) < 1e-9)
+            print(f"  N={str(n):>4}  CL={r5['cl']:.4f}")
+        raise SystemExit(0)
+
+    # Default: full smoke test. Straddles zero, so it exercises the partition,
+    # the INIT between sweeps, and the blank lines in one shot.
+    alphas = np.arange(-5.0, 15.0 + 0.25, 0.5)
+    rows, meta = run_polar_naca("0012", 1e6, alphas, xfoil_bin=xfoil_bin,
+                                n_panels=args.n_panels)
+    print(f"NACA 0012 N={args.n_panels}: "
+          f"{meta['n_converged']}/{meta['n_requested']} converged "
           f"({meta['n_retry_recovered']}/{meta['n_retry_attempted']} recovered "
           f"by retry) in {meta['runtime_s']}s + {meta['retry_runtime_s']}s retry")
     for r in rows:
-        if abs(r["alpha"]) in (1.5, 2.0, 2.5):   # the known dropouts
+        if r["alpha"] in (-2.5, -2.0, -1.5, 1.5, 2.0, 2.5):   # known dropouts
             print(f"  a={r['alpha']:6.2f}  CL={r['cl']:8.4f}  "
                   f"{r['converged']}  via={r['converged_via']}")
     
