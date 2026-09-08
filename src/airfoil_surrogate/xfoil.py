@@ -77,7 +77,7 @@ def resolve_xfoil_bin(cli_value: str | os.PathLike | None = None) -> Path:
     this works whether you run from the repo or from somewhere else.
     """
     if cli_value:
-        return Path(cli_value).expanduser()
+        return Path(cli_value).expanduser() #expanduser so ~ works on the CLI, expands user's home directory
     if env := os.environ.get("XFOIL_BIN"):
         return Path(env).expanduser()
     here = Path("configs/paths.toml")
@@ -167,14 +167,21 @@ def build_keystrokes(
     up, down = partition_alphas(alphas)
 
     blocks: list[str] = []
+    
     if up.size:
+        #Writes ASEQ <start> <end> <step> for the non-negative alphas, in ascending order.
         blocks.append(_aseq(up))
     if down.size:
         if blocks:
+            #Writes INIT so XFOIL starts the negative sweep with a clean boundary layer state, 
+            # rather than inheriting the state from the last non-negative alpha.
             blocks.append("INIT")   # only BETWEEN sweeps, never before the first
+        #Writes ASEQ <start> <end> <step> for the negative alphas, in descending order.
         blocks.append(_aseq(down))
     sweeps = "\n".join(blocks)
-
+#sweeps stitches the blocks together with newlines, so the final command sequence is a single string that can be sent to XFOIL as input.
+#return is sweep embedded with preamble and postamble, including PLOP/G to exit the plotting sub-menu, the geometry commands to load the airfoil, 
+# the Reynolds number, Mach number, iteration count, polar file name, and the sweeps of alphas.
     return f"""\
 PLOP
 G
@@ -244,7 +251,8 @@ def _parse_polar_file(polar_path: Path) -> dict[float, dict[str, float]]:
         return {}
 
     lines = polar_path.read_text(encoding="utf-8", errors="ignore").splitlines()
-
+    #locates the first line that consists only of dashes and spaces, which is the separator line in the polar file. 
+    # The index of this line is stored in sep_idx. If no such line is found, sep_idx will be None.
     sep_idx = next(
         (i for i, ln in enumerate(lines)
          if set(ln.strip()) <= set("- ") and "-" in ln),
@@ -252,18 +260,29 @@ def _parse_polar_file(polar_path: Path) -> dict[float, dict[str, float]]:
     )
     if sep_idx is None:
         return {}
-
+    #define out as an empty dictionary that will be populated with the parsed data from the polar file. 
+    # The keys of this dictionary will be the rounded alpha values, and the values will be dictionaries 
+    # containing the corresponding coefficients.
     out: dict[float, dict[str, float]] = {}
+    #loops over the lines in the polar file starting from the line after the separator line (sep_idx + 1) to the end of the file.
     for line in lines[sep_idx + 1:]:
+        #splits the line into individual parts (columns) based on whitespace and stores them in the list parts.
         parts = line.split()
         # XFOIL 6.99 writes 9 columns; older builds write 7 (no transition idx).
         if len(parts) < 7:
             continue
-        try:
+        #converts the first 9 parts of the line to floats and stores them in the list values. 
+        # If any of the parts cannot be converted to a float, a ValueError will be raised, and the loop will continue to the next line.
+        try: 
             values = [float(p) for p in parts[:9]]
         except ValueError:
             continue
+        #alpha is the first value in the values list, rounded to 3 decimal places. 
+        # This is done to ensure that the alpha values are consistent and can be used as keys in the out dictionary.
         alpha = round(values[0], 3)
+        #zip pairs the COEFF_KEYS tuple with the values list (excluding the first value, which is alpha) to create a dictionary of coefficients for the current alpha.
+        #dict converts the zipped pairs into a dictionary, where each key from COEFF_KEYS is associated with its corresponding value from values[1:].
+        # This dictionary is then stored in the out dictionary with the rounded alpha as the key.
         row = dict(zip(COEFF_KEYS, values[1:]))
         out[alpha] = row
     return out
@@ -405,16 +424,22 @@ def run_polar(
         "alpha_max": float(alphas_arr.max()),
         "xfoil_bin": str(xfoil_bin),
     }
-
+    #partition the alphas into two segments: non-negative (up) and negative (down)
     up, down = partition_alphas(alphas_arr)
 
-    with tempfile.TemporaryDirectory() as cwd:
+    #enter context manager that creates a temporary directory and assigns its path to cwd. 
+    # The directory is automatically deleted when the block is exited.
+    with tempfile.TemporaryDirectory() as cwd: 
         cwd_path = Path(cwd)
 
+        #calls sanitize_dat to copy the .dat file into the temp directory and returns info about any modifications made to the file.
+        #updates meta with the dictionary returned by prepare, which includes the path to the .dat file and any other relevant information.
         if prepare is not None:
             meta.update(prepare(cwd_path))
 
         # ---- main sweep -------------------------------------------------
+        #builds the keystrokes for the XFOIL process using the provided geometry, Reynolds number, alphas, Mach number, iteration count, and polar file name. 
+        # The keystrokes are a string of commands that will be sent to the XFOIL process.
         keystrokes = build_keystrokes(
             geometry=geometry, re=re, alphas=alphas_arr,
             mach=mach, iters=iters, polar_file=POLAR_FILENAME,
@@ -423,7 +448,10 @@ def run_polar(
                            timeout_s=timeout_s)
 
         # Must happen inside the `with`: the temp dir goes away on exit.
+        #_parse_polar_file only returns the alphas that converged, along with their corresponding coefficients.
         converged = _parse_polar_file(cwd_path / POLAR_FILENAME)
+        #assign march to via (new dictionary) wiht key: alpha that converged during the main sweep. This indicates that these alphas were successfully computed during the initial run of XFOIL.
+        #example: via is now: {-2.0: "march", 0.0: "march"}
         via = {a: "march" for a in converged}
 
         # ---- retry cascade ----------------------------------------------
@@ -434,8 +462,12 @@ def run_polar(
 
         if retry and not run_info["timed_out"]:
             attempt = 0
+            #loop over the two segments of alphas: up (non-negative) and down (negative)
             for seg in (up, down):
+                #loop over the contiguous runs of non-converged alphas within the current segment. 
+                # Each run is a list of alphas that did not converge during the main sweep.
                 for run in _failure_runs(seg, converged):
+                    #loop over each alpha in the current run of non-converged alphas.
                     for alpha in run:
                         attempt += 1
                         n_attempted += 1
@@ -443,6 +475,7 @@ def run_polar(
 
                         # Single alpha -> _aseq emits ALFA, not a zero-delta
                         # ASEQ. No INIT needed: a fresh process is a cold start.
+                        #build keystroke for a single alpha retry
                         ks = build_keystrokes(
                             geometry=geometry, re=re,
                             alphas=np.array([alpha]),
@@ -450,19 +483,26 @@ def run_polar(
                         )
                         info = _invoke(ks, cwd=cwd, xfoil_bin=xfoil_bin,
                                        timeout_s=retry_timeout_s)
+                        #accumulate the runtime of the retry attempts and count the number of timeouts that occurred during the retries.
                         retry_runtime += info["runtime_s"]
                         if info["timed_out"]:
                             retry_timeouts += 1
-
+                        #parse the polar file generated by the retry attempt to check if the alpha converged during the retry.
                         hit = _parse_polar_file(cwd_path / polar_r)
                         key = round(float(alpha), 3)
+                        #if converged (key present in hit since hit only stores converged alphas), update the converged dictionary with the coefficients 
+                        # from the retry attempt, mark the alpha as recovered via "cold_retry", and increment the count of recovered alphas.
                         if key in hit:
+                            #this adds a new entry to the converged dictionary with the key being the rounded alpha value and the 
+                            # value being the corresponding coefficients from the hit dictionary.
                             converged[key] = hit[key]
+                            #update the via dictionary to indicate that this alpha was recovered through a cold-start retry.
                             via[key] = "cold_retry"
                             n_recovered += 1
                         else:
-                            break   # stop THIS run; other runs still get theirs
+                            break   # stop THIS run over this segment, it allows to move to the other segment
 
+    #update meta for the run with information provided by run_info and the retry cascade
     meta.update({
         # The exit code is deliberately recorded but NOT used to decide
         # success. This build can die on the way out having written a
@@ -478,18 +518,22 @@ def run_polar(
         "stderr_tail": run_info["stderr_tail"],
     })
 
+    #iterate over the requested alphas in the intended order and build a list of dictionaries (rows) containing the results for each alpha.
     rows: list[dict[str, Any]] = []
     for alpha in alphas_arr:
         key = round(float(alpha), 3)   # same rounding as the parser, or nothing matches
+        #find the dictionary of coefficients for the current alpha key
         hit = converged.get(key)
         row: dict[str, Any] = {
             "alpha": float(alpha),
             # Per-row now: one invocation spans both directions.
             "sweep": "up" if alpha >= 0 else "down",
-            "converged": hit is not None,
+            "converged": hit is not None, #if hit is None, then it didn't converge, otherwise it did
             "converged_via": via.get(key),   # "march" | "cold_retry" | None
             "n_panels": n_panels,
         }
+        #add coefficient values to the row dictionary for each converged alpha, otherwise set them to NaN. 
+        # This ensures that the row has a consistent structure regardless of convergence.
         for k in COEFF_KEYS:
             # .get, not [k]: a 7-column polar from an older build parses fine
             # but lacks the transition indices, and a KeyError here would break
@@ -507,17 +551,23 @@ def run_polar(
 def run_polar_from_dat(dat_path: str | Path, re: float, alphas,
                        *, n_panels: int | None = None, **kwargs):
     """Sweep an airfoil read from a .dat file."""
-    dat_path = Path(dat_path).resolve()
+    dat_path = Path(dat_path).resolve() #resolve absolute path, so the temp dir can find it
 
     def prepare(cwd: Path) -> dict[str, Any]:
-        info = _sanitize_dat(dat_path, cwd / AF_FILENAME)
+        #sanitize_dat copies the .dat file into the temp directory and returns info about any modifications made to the file. 
+        # The ** operator unpacks the dictionary returned by _sanitize_dat into the new dictionary being returned by prepare.
+        info = _sanitize_dat(dat_path, cwd / AF_FILENAME) 
         return {"dat_path": str(dat_path), "source": dat_path.name, **info}
 
     # PANE re-panels onto XFOIL's standard distribution. Without it the
     # analysis partly encodes each file's digitisation quality rather than its
     # shape -- UIUC point counts run from ~30 to ~660.
+    #return here returns the result of run_polar : [rows, meta]
+    #_pane_block(n_panels) returns the string of commands to set the number of panels and apply it, 
+    # or just "PANE" if n_panels is None. This is appended to the LOAD command to ensure the airfoil is 
+    # loaded and paneling is applied before running the polar analysis.
     return run_polar(
-        geometry=f"LOAD {AF_FILENAME}\n{_pane_block(n_panels)}",
+        geometry=f"LOAD {AF_FILENAME}\n{_pane_block(n_panels)}", 
         re=re, alphas=alphas, prepare=prepare, n_panels=n_panels, **kwargs
     )
 
@@ -549,12 +599,15 @@ def preflight(xfoil_bin: str | Path, *, tol: float = 0.002,
     what the batch actually uses. A single-alpha preflight would only ever
     test the ALFA path.
 
-    NOTE: the 0.5580 reference was measured at XFOIL's default paneling.
-    Passing n_panels here will shift CL by roughly the tolerance or more --
-    re-measure the reference before pinning a different N.
+    Measured 2026-09-08: CL(5 deg) = 0.5580 at BOTH XFOIL's default paneling
+    and an explicit N=160, identical to 4 dp. Confirms Session K -- 0.5580 IS
+    the N=160 value. Pass n_panels=N so the gate also exercises PPAR/PANE,
+    which is the block every production job depends on.
     """
     rows, meta = run_polar_naca("0012", 1e6, [4.0, 5.0], xfoil_bin=xfoil_bin,
                                 n_panels=n_panels, retry=False)
+    #search the rows for the one with alpha=5.0, using a generator expression and next()
+    #next stops at the first match, so it is efficient. The abs() < 1e-9 is a tolerance for floating-point comparison.
     row5 = next(r for r in rows if abs(r["alpha"] - 5.0) < 1e-9)
     if not row5["converged"]:
         raise RuntimeError(f"preflight: alpha=5 did not converge. meta={meta}")
