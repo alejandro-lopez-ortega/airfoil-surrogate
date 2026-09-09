@@ -149,23 +149,19 @@ def audit_single_file(af: AirfoilFile) -> dict[str, Any]:
 
     
 
-    # 9. Blunt trailing edge check
-    #if N >= 2:
-    #    te_gap = float(np.hypot(x[0] - x[-1], y[0] - y[-1]))
-    #    is_blunt_te = te_gap > 0.005
-    #else:
-    #    te_gap = np.nan
-    #    is_blunt_te = False
-
-    #addition: the curve does not close
-    te_dx = abs(x[0] - x[-1])
-    te_dy = abs(y[0] - y[-1])
-    is_open_contour = te_dx > 0.05          # endpoints at different chord stations
-    is_blunt_te = (te_dx <= 0.05) and (te_dy > 0.005)
-    if is_blunt_te:
+        # 9. Trailing edge. MEASUREMENTS -- always recorded. The thresholds below
+    #    are judgments and are reproducible from these three numbers.
+    #    Recording te_gap only when it already exceeded 0.005 made the column
+    #    circular: the distribution's minimum was the cut, not the corpus.
+    if N >= 2:
+        te_dx = float(abs(x[0] - x[-1]))
+        te_dy = float(abs(y[0] - y[-1]))
         te_gap = float(np.hypot(x[0] - x[-1], y[0] - y[-1]))
     else:
-        te_gap = np.nan
+        te_dx = te_dy = te_gap = np.nan
+
+    is_open_contour = bool(te_dx > 0.05)
+    is_blunt_te = bool(te_dx <= 0.05 and te_dy > 0.005)
 
     return {
         "filename": af.path.name,
@@ -190,6 +186,8 @@ def audit_single_file(af: AirfoilFile) -> dict[str, Any]:
         "x_max_camber": round(x_max_c, 4) if not np.isnan(x_max_c) else np.nan,
         "n_duplicate_points": n_duplicates,
         "te_gap": round(te_gap, 6) if not np.isnan(te_gap) else np.nan,
+        "te_dx": round(te_dx, 6) if not np.isnan(te_dx) else np.nan,
+        "te_dy": round(te_dy, 6) if not np.isnan(te_dy) else np.nan,
         "is_blunt_te": is_blunt_te,
         "first_line_numeric": af.first_line_numeric,
         "header_stripped": header_stripped,
