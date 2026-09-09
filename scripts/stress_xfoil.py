@@ -86,24 +86,35 @@ def i3_tf_name_bug(xfoil_bin):
 
 
 def i4_hang(xfoil_bin):
-    """Timeout fires and leaves no orphan. This test opens xfoil, sends nothing while xfoil waits with XFOIL C> prompt
-    that never arrives
+    """Timeout fires, kills the process group, leaves no orphan, no temp dir.
+
+    Drives run_polar's REAL kill path via _debug_hang, which makes _invoke
+    withhold stdin so XFOIL sits at its first prompt -- the same hang mode a
+    missing blank line in the keystroke template produces. The previous
+    version built its own Popen/killpg and so verified a copy of the logic
+    rather than the logic itself.
     """
-    import subprocess, os, signal, time
-    proc = subprocess.Popen([str(xfoil_bin)], stdin=subprocess.PIPE,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            text=True, start_new_session=True)
-    try:
-        proc.wait(timeout=5)          # stdin stays open; XFOIL waits at its prompt
-        timed_out = False
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        proc.wait()                   # reap
+    import subprocess, time, glob
+
+    before = set(glob.glob("/tmp/tmp*"))
+    t0 = time.perf_counter()
+    rows, meta = run_polar_naca("0012", 1e6, [5.0], xfoil_bin=xfoil_bin,
+                                timeout_s=2.0, retry=False, _debug_hang=True)
+    el = time.perf_counter() - t0
     time.sleep(0.5)
-    orphans = subprocess.run(["pgrep", "-x", "xfoil"], capture_output=True, text=True).stdout.strip()
-    ok = timed_out and not orphans
-    print(f"I4 hang + orphan      timed_out={timed_out} orphans={orphans or 'none'}  {'PASS' if ok else 'FAIL'}")
+    orphans = subprocess.run(["pgrep", "-x", "xfoil"],
+                             capture_output=True, text=True).stdout.strip()
+    leaked = set(glob.glob("/tmp/tmp*")) - before
+
+    ok = (meta["timed_out"]
+          and 2.0 <= el < 4.0
+          and len(rows) == 1
+          and not rows[0]["converged"]
+          and not orphans
+          and not leaked)
+    print(f"I4 hang + orphan      timed_out={meta['timed_out']} wall={el:.2f}s "
+          f"rows={len(rows)} orphans={orphans or 'none'} leaked={len(leaked)}  "
+          f"{'PASS' if ok else 'FAIL'}")
     return ok
 
 def i5_no_temp_leak(xfoil_bin):

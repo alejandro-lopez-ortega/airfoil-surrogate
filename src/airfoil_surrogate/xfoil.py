@@ -298,8 +298,14 @@ def _invoke(
     cwd: str,
     xfoil_bin: str | Path,
     timeout_s: float,
+    _debug_hang: bool = False,
 ) -> dict[str, Any]:
-    """One XFOIL process. Never raises. Shared by the sweep and the retries."""
+    """One XFOIL process. Never raises. Shared by the sweep and the retries.
+
+    `_debug_hang` is a TEST HOOK, not part of the API. It exists so the
+    timeout test drives this function's real kill path instead of
+    reimplementing it.
+    """
     # GFORTRAN_UNBUFFERED_ALL: a pipe makes the Fortran runtime switch from
     # line to block buffering, so a crash discards whatever is still in the
     # buffer. Cheap insurance even though results come from the polar file.
@@ -321,7 +327,18 @@ def _invoke(
         start_new_session=True,
     )
     try:
-        _, stderr = proc.communicate(input=keystrokes, timeout=timeout_s)
+        if _debug_hang:
+            # Never write stdin and never close it: XFOIL sits at its first
+            # prompt forever, which is the real hang mode -- a missing blank
+            # line in the keystroke template leaves it waiting on input
+            # exactly like this. wait() rather than communicate() so the pipe
+            # stays open; XFOIL's banner is 1-2 KB, well under the 64 KB pipe
+            # buffer, so the child cannot block on a full stdout and deadlock
+            # us before the timeout fires.
+            proc.wait(timeout=timeout_s)
+            stderr = ""
+        else:
+            _, stderr = proc.communicate(input=keystrokes, timeout=timeout_s)
     except subprocess.TimeoutExpired:
         timed_out = True
         try:
@@ -381,6 +398,7 @@ def run_polar(
     timeout_s: float = 90.0,
     retry: bool = True,
     retry_timeout_s: float = 15.0,
+    _debug_hang: bool = False,
 ) -> tuple[list[dict], dict]:
     """Run one alpha sweep, then cold-start retry the isolated failures.
 
@@ -444,8 +462,10 @@ def run_polar(
             geometry=geometry, re=re, alphas=alphas_arr,
             mach=mach, iters=iters, polar_file=POLAR_FILENAME,
         )
+        #_debug_hang` is a test hook for the timeout path and is not part of the
+        # API. It is passed only to the main sweep, never to the retries.
         run_info = _invoke(keystrokes, cwd=cwd, xfoil_bin=xfoil_bin,
-                           timeout_s=timeout_s)
+            timeout_s=timeout_s, _debug_hang=_debug_hang)
 
         # Must happen inside the `with`: the temp dir goes away on exit.
         #_parse_polar_file only returns the alphas that converged, along with their corresponding coefficients.
