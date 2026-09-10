@@ -41,7 +41,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from airfoil_surrogate.xfoil import run_polar_from_dat, preflight, resolve_xfoil_bin, N_PANELS_DEFAULT  # noqa: E402
+from airfoil_surrogate.xfoil import run_polar_from_dat, preflight, resolve_xfoil_bin, load_airfoil_profiles, N_PANELS_DEFAULT  # noqa: E402
 
 CASE_TIMEOUT_S  = 10.0   # Session L: a hang holds a worker for the full
                          # timeout at the tail of a batch, so this is a
@@ -123,6 +123,9 @@ def main() -> int:
                     default="thread")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--xfoil-bin", type=Path, default=None)
+    ap.add_argument("--airfoils", type=Path, default=None,
+                    help="file of .dat filenames, one per line, # comments "
+                         "ignored; overrides --limit")
     args = ap.parse_args()
 
     xfoil_bin = resolve_xfoil_bin(args.xfoil_bin)
@@ -134,9 +137,16 @@ def main() -> int:
 
     # sorted() so --limit picks the same airfoils every run (remeber limit in first (limit) number of airfoils get selected)
     dats = sorted(args.raw_dir.glob("*.dat"))
-    if args.limit: #slices dataset to the first N airfoils if limit is specified
+    if args.airfoils:
+        dats = [args.raw_dir / w for w in load_airfoil_profiles(args.airfoils)]
+        missing = [d.name for d in dats if not d.is_file()]
+        if missing:
+            raise SystemExit(f"not found in {args.raw_dir}: {missing}")
+    elif args.limit: #slices dataset to the first N airfoils if limit is specified
         dats = dats[:args.limit]
-    #double loop over airfoils and Reynolds number, creates dictionary of jobs, note double loop is done with for .. in .. for .. in .. syntax, which is equivalent to a nested loop
+
+    #double loop over airfoils and Reynolds number, creates dictionary of jobs, 
+    # note double loop is done with for .. in .. for .. in .. syntax, which is equivalent to a nested loop
     jobs = [
         {"dat": d, "re": re, "alphas": alphas, "xfoil_bin": xfoil_bin,
          "key": (d.name, re)}

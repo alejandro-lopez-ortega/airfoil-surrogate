@@ -70,6 +70,9 @@ N_PANELS_DEFAULT = 160
 COEFF_KEYS = ("cl", "cd", "cdp", "cm", "top_xtr", "bot_xtr",
               "top_trans_idx", "bot_trans_idx")
 
+#hardcoded critical amplification factor for boundary layer transition
+NCRIT = 9
+
 def resolve_xfoil_bin(cli_value: str | os.PathLike | None = None) -> Path:
     """CLI arg > XFOIL_BIN env > configs/paths.toml. One resolver, one truth.
 
@@ -87,6 +90,23 @@ def resolve_xfoil_bin(cli_value: str | os.PathLike | None = None) -> Path:
             with cfg.open("rb") as f:
                 return Path(tomllib.load(f)["xfoil_bin"]).expanduser()
     raise SystemExit("No XFOIL binary configured. Set XFOIL_BIN or configs/paths.toml.")
+
+#load_airfoil_profiles reads a configuration file containing airfoil profile filenames, ignoring whitespace and comments. 
+# It returns a list of valid profile filenames.
+def load_airfoil_profiles(config_path: Path) -> list[str]:
+    """Reads profile filenames from config file, ignoring whitespace and trailing comments."""
+    profiles = []
+    if not config_path.is_file():
+        raise FileNotFoundError(f"Config file not found at: {config_path}")
+
+    with config_path.open("r") as f:
+        for line in f:
+            # Strip trailing comments (everything after '#') and whitespace
+            clean_line = line.split("#")[0].strip()
+            if clean_line:  # Ignore empty lines
+                profiles.append(clean_line)
+
+    return profiles
 # --------------------------------------------------------------------------
 # alpha handling
 # --------------------------------------------------------------------------
@@ -181,7 +201,11 @@ def build_keystrokes(
     sweeps = "\n".join(blocks)
 #sweeps stitches the blocks together with newlines, so the final command sequence is a single string that can be sent to XFOIL as input.
 #return is sweep embedded with preamble and postamble, including PLOP/G to exit the plotting sub-menu, the geometry commands to load the airfoil, 
-# the Reynolds number, Mach number, iteration count, polar file name, and the sweeps of alphas.
+# the Reynolds number, Mach number, iteration count, critical amplification factor, polar file name, and the sweeps of alphas.
+
+#2026/09/10 Added VPAR N9 sets the critical amplification factor to 9 for predicting boundary layer transition. 
+# This is a common setting in XFOIL to improve the accuracy of transition prediction, 
+# especially for airfoils with laminar flow characteristics.
     return f"""\
 PLOP
 G
@@ -191,6 +215,9 @@ OPER
 VISC {re}
 MACH {mach}
 ITER {iters}
+VPAR
+N {NCRIT}
+
 PACC
 {polar_file}
 
@@ -433,6 +460,7 @@ def run_polar(
         "re": re,
         "mach": mach,
         "iters": iters,
+        "ncrit": NCRIT,
         "n_panels": n_panels,
         "n_requested": int(alphas_arr.size),
         # min/max rather than [0]/[-1] so they stay true for an unsorted input.
