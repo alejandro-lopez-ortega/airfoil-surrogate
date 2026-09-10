@@ -1,0 +1,235 @@
+"""Build the M2 airfoil manifest from the geometry audit.
+
+Reads data/processed/uiuc_audit.csv and splits 1,665 UIUC files into accepted
+and excluded, writing three artifacts:
+
+    configs/airfoils_m2.txt        one filename per line, feeds run_batch.py
+                                   --airfoils; '#' comments carry provenance
+    data/processed/m2_included.csv accepted, with the audit columns that
+                                   justified acceptance
+    data/processed/m2_excluded.csv excluded, one row per file, with a reason
+                                   string AND one boolean column per screen
+
+EVERY CRITERION IS GEOMETRIC AND A PRIORI.
+
+Each one is computable from the .dat file before XFOIL runs. Nothing is
+excluded because it hung, failed to converge, or produced an odd polar --
+that would be selection on the outcome, and the convergence rate in the data
+card would stop meaning anything. m7 and rc0864c hang at some Re and not
+others; they stay in, the 10 s timeout bounds their cost, and A2 gives them
+their full alpha grid flagged. A solver failure is data M3's confidence head
+needs, not waste.
+
+The screens OVERLAP -- ah93w480b is both >30% thick and has the corpus's
+largest TE gap. So per-screen counts sum to more than the exclusion total,
+and both numbers are reported. The data card needs the breakdown, not just
+the total.
+
+Usage:
+    uv run scripts/build_manifest.py \
+        --audit data/processed/uiuc_audit.csv \
+        --raw-dir data/raw/uiuc \
+        --manifest configs/airfoils_m2.txt \
+        --out-dir data/processed
+"""
+
+from __future__ import annotations
+
+import argparse
+from datetime import date
+from pathlib import Path
+
+import pandas as pd
+
+# --- thresholds -----------------------------------------------------------
+# Both from Session J/K. The floor exists for sc20402 (2.0% t/c, 3/41 points
+# converged at Re=1e6). The ceiling is the ONLY defence against mode 3 fiction
+# -- fx79w660a at 66% t/c "converges" at all 41 alphas and returns a CL curve
+# that rises, falls and rises again (valley_depth 0.1545 vs <=0.010 for
+# everything else). Independent support on 2026-09-09: the thickest sections
+# are also the largest-TE-gap sections, so both are measuring the same thing
+# -- geometry well outside what an integral BL method was built for.
+THICKNESS_MIN = 0.04
+THICKNESS_MAX = 0.30
+
+
+# ---------------------------------------------------------------------------
+# criteria -- TODO
+# ---------------------------------------------------------------------------
+# Each takes the whole audit frame and returns a boolean Series, True = EXCLUDE.
+# Index-aligned to `d`. Keep them independent: an airfoil may trip several, and
+# the reason string is built from all of them.
+#
+# NaN TRAP: `d.max_thickness < 0.04` is False when max_thickness is NaN, so a
+# file the audit could not measure would slip through as accepted. That is what
+# c_no_thickness exists to catch. Currently 0 files, and it should stay 0 --
+# if it ever fires, the audit failed on that file and you want to know.
+
+def c_multi_element(d: pd.DataFrame) -> pd.Series:
+    """Slotted / multi-body configurations. EXPECT 4:
+    30p-30n, cap21c, k2, raf6prop_sm."""
+    return d.n_elements > 1
+
+
+def c_not_normalized(d: pd.DataFrame) -> pd.Series:
+    """Chord is not [0, 1]. EXPECT 9, of which 7 are individual ELEMENTS of
+    slotted configs distributed as separate files -- each is a valid closed
+    contour so n_elements == 1 and the multi-element screen cannot see them:
+    30p-30n-slat/-main/-flap, r1145msm/msf, ua79sfm/sff. Plus e664ex (chord
+    overruns to 1.2) and 30p-30n itself."""
+    return ~d.is_normalized
+
+
+def c_open_contour(d: pd.DataFrame) -> pd.Series:
+    """Endpoints at different chord stations. EXPECT 3, all already caught by
+    the two screens above except naca1 -- 'NACA-1 COWL', a nacelle inlet lip:
+    single surface running (1,1) -> (0,0), te_gap = sqrt(2). Not an airfoil."""
+    return d.is_open_contour
+
+
+def c_too_thin(d: pd.DataFrame) -> pd.Series:
+    """max_thickness < THICKNESS_MIN. EXPECT 12 beyond the structural set."""
+    return d.max_thickness < THICKNESS_MIN
+
+
+def c_too_thick(d: pd.DataFrame) -> pd.Series:
+    """max_thickness > THICKNESS_MAX. EXPECT 12 beyond the structural set:
+    ah93w480b, ah94w301, e862, e863, e864, fx77w343, fx79w470a, fx79w660a,
+    goe570, griffith30SymSuction, hs1430, mi-strut1."""
+    return d.max_thickness > THICKNESS_MAX
+
+
+def c_no_thickness(d: pd.DataFrame) -> pd.Series:
+    """max_thickness is NaN -- the audit could not measure the section.
+    EXPECT 0. If this fires, investigate the file rather than the threshold."""
+    return d.max_thickness.isna()
+
+
+# Order matters only for the reason string's readability.
+CRITERIA = (
+    ("multi_element", c_multi_element),
+    ("not_normalized", c_not_normalized),
+    ("open_contour", c_open_contour),
+    ("too_thin", c_too_thin),
+    ("too_thick", c_too_thick),
+    ("no_thickness", c_no_thickness),
+)
+
+# Audit columns worth carrying into the two outputs for later reference.
+KEEP_COLS = ("filename", "max_thickness", "x_max_thickness", "max_camber",
+             "point_count", "n_elements", "te_gap", "is_blunt_te")
+
+
+# ---------------------------------------------------------------------------
+# assembly
+# ---------------------------------------------------------------------------
+
+def apply_criteria(d: pd.DataFrame) -> pd.DataFrame:
+    """One boolean column per screen, index-aligned to `d`.
+
+    fillna(False) is deliberate: a criterion that returns NaN for a file has
+    not decided anything, and only c_no_thickness is allowed to exclude on
+    missing data. Everything else defaults to 'keep'.
+    """
+    return pd.DataFrame(
+        {name: fn(d).reindex(d.index).fillna(False).astype(bool)
+         for name, fn in CRITERIA},
+        index=d.index,
+    )
+
+
+def build(d: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Returns (included, excluded, flags). Sorted by filename for
+    determinism -- the manifest must be byte-identical across runs."""
+    #order by filename so the manifest is deterministic across runs, reset index to avoid carrying the old index into the output
+    d = d.sort_values("filename").reset_index(drop=True)
+    # apply the criteria to the audit dataframe, returns a dataframe of boolean flags for each criterion
+    flags = apply_criteria(d)
+
+    #if any of the criteria are True for a given row, that row is excluded.
+    excl_mask = flags.any(axis=1)
+
+    reason = flags.apply(lambda r: ";".join(flags.columns[r.to_numpy()]), axis=1)
+
+    keep = [c for c in KEEP_COLS if c in d.columns]
+    included = d.loc[~excl_mask, keep].reset_index(drop=True)
+    excluded = (d.loc[excl_mask, keep]
+                .assign(reason=reason[excl_mask])
+                .join(flags[excl_mask])
+                .reset_index(drop=True))
+    return included, excluded, flags
+
+
+def write_manifest(path: Path, included: pd.DataFrame, n_total: int,
+                   flags: pd.DataFrame, audit_path: Path) -> None:
+    """Plain filenames, one per line. The '#' header is provenance and is
+    stripped by load_airfoil_profiles, so run_batch.py reads it directly."""
+    n_excl = int(flags.any(axis=1).sum())
+    per = "; ".join(f"{c} {int(flags[c].sum())}" for c in flags.columns
+                    if int(flags[c].sum()))
+    head = [
+        "# M2 airfoil manifest -- generated by scripts/build_manifest.py",
+        f"# generated : {date.today().isoformat()}",
+        f"# source    : {audit_path} ({n_total} files)",
+        f"# excluded  : {n_excl}  ({per})",
+        "#             screens overlap, so the per-screen counts sum high",
+        f"# accepted  : {len(included)}",
+        "#",
+        "# Every criterion is geometric and a priori. Nothing is excluded for",
+        "# hanging or failing to converge -- see build_manifest.py docstring.",
+        "",
+    ]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(head) + "\n".join(included.filename) + "\n")
+
+
+def main() -> int:
+    #the description is the first line of the docstring, which is the first line of this file when invoking --help
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--audit", type=Path,
+                    default=Path("data/processed/uiuc_audit.csv"))
+    ap.add_argument("--raw-dir", type=Path, default=Path("data/raw/uiuc"),
+                    help="checked so the manifest cannot name a missing file")
+    ap.add_argument("--manifest", type=Path,
+                    default=Path("configs/airfoils_m2.txt"))
+    ap.add_argument("--out-dir", type=Path, default=Path("data/processed"))
+    ap.add_argument("--re-count", type=int, default=5,
+                    help="only used to print the resulting job count")
+    args = ap.parse_args()
+
+    #convert the audit csv into a dataframe, then build the included and excluded dataframes and the flags dataframe
+    d = pd.read_csv(args.audit)
+    #main driver function that builds the included, excluded, and flags dataframes from the audit dataframe
+    included, excluded, flags = build(d)
+
+    # Check explicitly that every filename in the manifest exists in the raw directory. 
+    # This is a sanity check to ensure that the manifest does not reference any files 
+    # that are missing from the raw data directory.
+    missing = [f for f in included.filename if not (args.raw_dir / f).is_file()]
+    if missing:
+        raise SystemExit(f"manifest names {len(missing)} missing files: "
+                         f"{missing[:5]}")
+
+    #verify that the output directory exists, and if not, create it. 
+    # Then write the included and excluded dataframes to CSV files in the output directory. 
+    # Finally, write the manifest file with the included filenames and provenance information.
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    included.to_csv(args.out_dir / "m2_included.csv", index=False)
+    excluded.to_csv(args.out_dir / "m2_excluded.csv", index=False)
+    write_manifest(args.manifest, included, len(d), flags, args.audit)
+
+    print(f"audit {args.audit}  {len(d)} files")
+    for c in flags.columns:
+        print(f"  {c:16s} {int(flags[c].sum()):5d}")
+    print(f"  {'-'*16} {'-'*5}")
+    print(f"  {'excluded':16s} {int(flags.any(axis=1).sum()):5d}"
+          "   (screens overlap; sum above is higher)")
+    print(f"  {'ACCEPTED':16s} {len(included):5d}"
+          f"   -> {len(included)*args.re_count} jobs at {args.re_count} Re")
+    print(f"\n{args.manifest}\n{args.out_dir/'m2_included.csv'}"
+          f"\n{args.out_dir/'m2_excluded.csv'}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
