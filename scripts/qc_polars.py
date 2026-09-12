@@ -64,6 +64,8 @@ STAT_KEYS = (
     "cd_min", "alpha_cd_min",
     "n_cd_sign_changes",
     "a_min_conv", "a_max_conv",
+    "cl_zigzag", "cl_zigzag_amp",
+    "cd_zigzag", "cd_zigzag_amp",
 )
 
 #valley depth helper function
@@ -85,6 +87,35 @@ def valley_depth(cl) -> float:
 # Each takes plain numpy arrays of CONVERGED points only, sorted by alpha, and
 # returns plain floats/ints. No pandas, no thresholds, no I/O. Keeping them
 # pure makes them testable against a synthetic polar with a known answer.
+def zigzag(a: np.ndarray, y: np.ndarray) -> tuple[float, float]:
+    """Period-2 oscillation at the alpha grid spacing. Returns (ratio, amp).
+
+    ratio = mean|d2| / (2*mean|d1|): 0 for a straight line, small for smooth
+    curvature, 1.0 for a pure sawtooth. Scale-free, so comparable across CL,
+    CD and Re.
+
+    amp = mean|d2|/2, in the variable's own units -- a 0.001 wiggle in CL is
+    irrelevant, 0.1 is poison. The ratio says "sawtooth", the amp says "and
+    it matters".
+
+    ONLY EVALUATED ON EVENLY-SPACED TRIPLES. `y` comes from converged points
+    only, so the alpha array has gaps wherever XFOIL failed, and a second
+    difference across a gap measures the gap rather than the curve. Measured
+    2026-09-12: a perfectly straight line scores 0.21 with 14 of 41 points
+    dropped. Since dropouts and suspected oscillation occur on the same
+    polars, ignoring this would make the metric circular.
+    """
+    a = np.asarray(a, float); y = np.asarray(y, float)
+    if y.size < 3:
+        return np.nan, np.nan
+    h = np.diff(a)
+    ok = np.isclose(h[:-1], h[1:])          # triples i-1, i, i+1 evenly spaced
+    if ok.sum() < 2:
+        return np.nan, np.nan
+    d2 = np.abs(y[:-2] - 2 * y[1:-1] + y[2:])[ok]
+    d1 = np.abs(np.diff(y))[:-1][ok]        # first gap of each valid triple
+    m1 = d1.mean()
+    return (d2.mean() / (2 * m1) if m1 > 0 else np.nan), d2.mean() / 2
 
 def cl_peak(a: np.ndarray, cl: np.ndarray) -> tuple[float, float, int]:
     """Maximum CL, the alpha it occurs at, and how many points lie above it.
@@ -264,6 +295,9 @@ def qc_group(d: pd.DataFrame) -> dict:
     #minimum drag coefficient and the angle at which it occurs.
     cd_min, a_cdmin = cd_minimum(a, cd)
 
+    cl_zigzag, cl_zigzag_amp = zigzag(a,cl)
+    cd_zigzag, cd_zigzag_amp = zigzag(a,cd)
+
     #assembles the computed statistics into the output dictionary. Each statistic is added to the out dictionary with its corresponding key.
     #a_min_conv and a_max_conv are the minimum and maximum alpha values for the converged points, respectively.
     out.update({
@@ -282,6 +316,11 @@ def qc_group(d: pd.DataFrame) -> dict:
         # stalled at 12 deg. Expect this to matter at Re=1e5.
         "a_min_conv": float(a.min()),
         "a_max_conv": float(a.max()),
+        "cl_zigzag": cl_zigzag,
+        "cl_zigzag_amp": cl_zigzag_amp,
+        "cd_zigzag": cd_zigzag,
+        "cd_zigzag_amp": cd_zigzag_amp,
+
     })
     return out
 
