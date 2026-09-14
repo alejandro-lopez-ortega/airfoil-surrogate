@@ -1,32 +1,26 @@
 # Data Card — UIUC/XFOIL Airfoil Polar Dataset v1
 
-> **How to use this template.** The section structure follows the Google Data
-> Cards Playbook. Everything already filled in comes from `NOTES.md`, the
-> commit history, or the QC output; `[FILL]` marks what only you can answer.
-> A data card is written for someone who will use the data without talking to
-> you — so a limitation stated plainly is worth more than a claim of quality.
-> Delete this block before shipping.
 
 ---
 
 ## 1. Dataset Summary
 
-| | |
-|---|---|
-| **Name** | UIUC/XFOIL Airfoil Polar Dataset v1 |
-| **Version** | 1.0, tag `m2` |
-| **Published** | 2026-09-13 |
-| **Rows** | 333,740 |
-| **Grain** | one row per (airfoil, Reynolds number, angle of attack) |
-| **Airfoils** | 1,628 (from 1,665 UIUC files; 37 excluded, §5) |
-| **Reynolds numbers** | 1×10⁵, 3×10⁵, 1×10⁶, 3×10⁶, 1×10⁷ |
-| **Angle of attack** | −5° to +15°, step 0.5° (41 values) |
-| **Size** | 40 MB (rows) + 2.6 MB (meta) + [FILL] (qc) |
-| **Format** | CSV [FILL if converted to Parquet] |
-| **Licence** | [FILL — note the UIUC database's own terms apply to the source geometry] |
-| **Repository** | [FILL] |
-| **Contact** | [FILL] |
-| **Citation** | [FILL] |
+|                      |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**             | UIUC/XFOIL Airfoil Polar Dataset v1                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| **Version**          | 1.0, tag `m2`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| **Published**        | 2026-09-13                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| **Rows**             | 333,740                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| **Grain**            | one row per (airfoil, Reynolds number, angle of attack)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| **Airfoils**         | 1,628 (from 1,665 UIUC files; 37 excluded, §5)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| **Reynolds numbers** | 1×10⁵, 3×10⁵, 1×10⁶, 3×10⁶, 1×10⁷                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| **Angle of attack**  | −5° to +15°, step 0.5° (41 values)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| **Size**             | 40 MB (rows) + 2.6 MB (meta) + 1.8 MB (qc)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| **Format**           | CSV                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| **License**          | The generated dataset is released under CC by 4.0. Two upstream  <br>components have their own terms, neither of which constrains this license:<br><br>- **Source geometry** comes from the UIUC Airfoil Coordinate Database  <br>    (M. Selig, UIUC Applied Aerodynamics Group), which is freely available for  <br>    personal, educational and commercial use. No LSAT wind-tunnel data was  <br>    used — this dataset is entirely computational.<br>- **XFOIL 6.99** (M. Drela and H. Youngren, MIT) is distributed under the  <br>    GNU GPL. The GPL governs XFOIL's source and binaries; it does not extend  <br>    to data produced by running it. XFOIL was used as an unmodified tool and  <br>    is not redistributed here, so no GPL obligation attaches to this dataset.  <br>    Reproducing it requires building XFOIL separately (§4). |
+| **Repository**       | https://github.com/alejandro-lopez-ortega/airfoil-surrogate                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| **Contact**          | Alejandro Lopez Ortega alopezor@protonmail.com                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| **Citation**         | @dataset{runm2_v1,<br>  author  = {Alejandro Lopez Ortega},<br>  title   = {UIUC/XFOIL Airfoil Polar Dataset v1},<br>  year    = {2026},<br>  version = {1.0},<br>  url     = {(https://github.com/alejandro-lopez-ortega/airfoil-surrogate)},<br>  note    = {Geometry from the UIUC Airfoil Coordinate Database;<br>             coefficients computed with XFOIL 6.99}<br>}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 **One-paragraph description.** Viscous two-dimensional aerodynamic
 coefficients for 1,628 airfoil sections from the UIUC Airfoil Coordinate
@@ -41,7 +35,9 @@ experimental truth.
 
 ## 2. Motivations and Intentions
 
-**Purpose.** [FILL — one or two sentences on why you built it.]
+**Purpose.** Built to support a learning project on surrogate modeling of  
+aerodynamic solvers, and because no public XFOIL polar dataset covers the  
+UIUC corpus across a Reynolds grid with explicit convergence labels.
 
 **Intended use.** Training and evaluating surrogate models that predict
 XFOIL's output from airfoil geometry, Reynolds number and incidence; for
@@ -128,7 +124,7 @@ Per-sweep statistics. **Measurements only — no verdicts, no thresholds.**
 ## 4. Provenance
 
 **Source geometry.** UIUC Airfoil Coordinate Database, 1,665 `.dat` files,
-retrieved [FILL: date]. [FILL: URL]
+retrieved 2026-08-17. https://m-selig.ae.illinois.edu/ads/coord_database.html
 
 **Solver.** XFOIL 6.99, built from source with `-fdefault-real-8 -std=legacy`
 (double precision). **Not** a distribution package binary — the single-precision
@@ -163,7 +159,7 @@ uv run scripts/run_batch.py --airfoils configs/airfoils_m2.txt \
     --re 1e5 3e5 1e6 3e6 1e7 --workers 20 --out data/processed/m2_polars_v1.csv
 uv run scripts/qc_polars.py --rows ... --out ...
 ```
-Generated 2026-09-10 at commit [FILL: hash]. Wall time 864.6 s on 20 threads.
+Generated 2026-09-10 at commit 6ed05a2be7c960f2c77f2749b83b98258a92a0d3. Wall time 864.6 s on 20 threads.
 The dataset is gitignored and regenerable; the manifest and the commands are
 in version control.
 
@@ -189,7 +185,7 @@ per-screen counts sum higher than the total:
 | `too_thick` | 12 | t/c > 30% |
 | `no_thickness` | 1 | audit could not measure the section (`naca1`) |
 
-**On the thickness ceiling.** 30% is the only defence against a failure mode
+**On the thickness ceiling.** 30% is the only defense against a failure mode
 where XFOIL reports convergence at every α while returning a CL curve that
 rises, falls and rises again. Independent support: the thickest sections are
 also the largest-trailing-edge-gap sections, so both measure the same thing —
@@ -346,13 +342,13 @@ predicts where XFOIL fails is more useful than one trained only on successes.
 
 ## 9. Maintenance
 
-| | |
-|---|---|
-| **Owner** | [FILL] |
-| **Update cadence** | [FILL — or state that v1 is frozen] |
-| **Versioning** | git tag `m2`; data regenerable from the manifest and commands in §4 |
-| **Known open questions** | Cold start converged *better* than marching on 2 of 6 severe-oscillation cases (18→26, 27→32 of 41). A Reynolds-dependent sweep protocol is untested. |
-| **Feedback** | [FILL] |
+|                          |                                                                                                                                                                                                                         |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Owner**                | Alejandro Lopez Ortega                                                                                                                                                                                                  |
+| **Update cadence**       | v1 is frozen. Any change to the solver configuration,  <br>manifest, or Reynolds grid produces a new version with its own card rather  <br>than an update in place, since results are only comparable within a version. |
+| **Versioning**           | git tag `m2`; data regenerable from the manifest and commands in §4                                                                                                                                                     |
+| **Known open questions** | Cold start converged *better* than marching on 2 of 6 severe-oscillation cases (18→26, 27→32 of 41). A Reynolds-dependent sweep protocol is untested.                                                                   |
+| **Feedback**             | Not currently accepting feedback;  <br>this is a personal research dataset                                                                                                                                              |
 
 ---
 
