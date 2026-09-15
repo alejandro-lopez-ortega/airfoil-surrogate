@@ -228,7 +228,9 @@ def main() -> None:
     print(df.nlargest(10, "fit_max_dy")[
         ["airfoil", "fit_max_dy", "te_thickness", "norm_rotation_deg"]
     ].to_string(index=False))
-
+    print(df.nlargest(10, "norm_rotation_deg")[
+        ["airfoil", "fit_max_dy", "te_thickness", "norm_rotation_deg"]
+    ].to_string(index=False))
 
 if __name__ == "__main__":
     main()
