@@ -15,6 +15,7 @@ The last four are normalization diagnostics, not features. See NOTE 2.
 from __future__ import annotations
 
 import argparse
+from curses import raw
 from sys import audit
 import time
 from pathlib import Path
@@ -112,7 +113,7 @@ def fit_one(coords: np.ndarray, name: str = "af") -> dict:
 
     # row output: airfoil, u0..u7, l0..l7, le_weight, te_thickness, fit_max_dy, fit_rms_dy,
     #             norm_rotation_deg, norm_scale, norm_dx, norm_dy
-    row = {"airfoil": name}
+    row = {"airfoil": f"{name}.dat"}
     row.update({f"u{i}": float(w) for i, w in enumerate(params["upper_weights"])})
     row.update({f"l{i}": float(w) for i, w in enumerate(params["lower_weights"])})
     row["le_weight"] = float(params["leading_edge_weight"])
@@ -166,28 +167,37 @@ def main() -> None:
         return
     #manifest is a list of airfoil names, one per line, in the raw directory, MANIFEST= configs/airfoils_m2.txt
     #names is the list of airfoil names, stripped of whitespace and empty lines
-    names = [n.strip() for n in MANIFEST.read_text().splitlines() if n.strip()]
+    raw = [
+        n.strip() for n in MANIFEST.read_text().splitlines()
+        if n.strip() and not n.lstrip().startswith("#")
+    ]   
+    stems = [n.removesuffix(".dat") for n in raw]        # for building paths
+    files = [f"{s}.dat" for s in stems]                  # for the audit index
+    print(f"{len(stems)} airfoils, e.g. {stems[:3]}")
     #audit is a pandas dataframe containing the audit results for the airfoils, read from the CSV file "data/processed/uiuc_audit.csv"
     audit = pd.read_csv("data/processed/uiuc_audit.csv").set_index("filename")
     #audit_m2 is a subset of the audit dataframe, containing only the rows corresponding to the airfoils in the names list, 
     # with the index set to the airfoil filenames
-    audit_m2 = audit.loc[[f"{n.removesuffix('.dat')}.dat" for n in names]]
+    audit_m2 = audit.loc[files]
     #bad is a list of airfoil names that are not Selig-ordered, obtained by filtering the audit_m2 dataframe 
     # for rows where the "is_selig_ordered" column is False
     bad = audit_m2.index[~audit_m2["is_selig_ordered"]].tolist()
     #assert tests that there are no bad airfoils, raising an AssertionError with a message if any are found
     assert not bad, f"not Selig-ordered: {bad}"
-    print(f"{len(names)} airfoils from {MANIFEST}")
 
     t0 = time.perf_counter()
     rows, failures = [], []
     #loop over each airfoil name, load its coordinates, fit the Kulfan/CST-18 parameters, and record the results or failures
-    for name in names:
+    for stem in stems:
         try:
-            row, _ = fit_one(load_coordinates(RAW_DIR / f"{name}.dat"), name)
+            row, _ = fit_one(load_coordinates(RAW_DIR / f"{stem}.dat"), stem)
             rows.append(row)
-        except Exception as e:                      # record, never silently drop
-            failures.append({"airfoil": name, "error": repr(e)})
+        except Exception as e:
+            failures.append({"airfoil": stem, "error": repr(e)})
+
+    if not rows:
+        print(pd.DataFrame(failures).head(10).to_string(index=False))
+        raise SystemExit(f"all {len(failures)} failed")
 
     #start a panda dataframe with the rows, 
     df = pd.DataFrame(rows)
