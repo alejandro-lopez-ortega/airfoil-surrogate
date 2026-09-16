@@ -95,7 +95,7 @@ def load_and_join() -> pd.DataFrame:
     folds = pd.read_csv(FOLDS)
 
     n = len(polars)
-    df = polars.merge(qc, on=["airfoil", "re"], how="left")
+    df = polars.merge(qc, on=["airfoil", "re"], how="left", suffixes=("", "_qc"))
     assert len(df) == n, f"qc join fanned out: {n} -> {len(df)}"
 
     df = df.merge(geometry, on="airfoil", how="left")
@@ -226,9 +226,9 @@ def main() -> None:
         return
 
     df = build_columns(load_and_join())
-    keep = METADATA + FEATURES + TARGETS
-    #trim df with only the information in METADATA, FEATURES, and TARGETS columns
-    df = df[[c for c in keep if c in df.columns]]
+    missing = [c for c in METADATA if c not in df.columns]
+    assert not missing, f"METADATA columns absent: {missing}"
+    df = df[METADATA + FEATURES + TARGETS]
 
     verify(df)
 
