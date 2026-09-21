@@ -4,13 +4,19 @@ Session E, part 2. Reads results/m3_oof_v1.parquet and writes the tables and
 sanity checks that make up the week's deliverable. No training here -- this
 reruns in seconds, so iterate on it freely.
 
-    uv run scripts/analyze_cv.py
+    uv run scripts/analyze_cv.py                      # the GBM, as in week 1
+    uv run scripts/analyze_cv.py --oof results/m3_oof_mlp_v1.parquet --tag mlp
 
-Writes results/m3_gbm_v1.md and results/figs/.
+Writes results/m3_<tag>_v1.md and figures. With the defaults that is
+results/m3_gbm_v1.md and results/figs/, byte-for-byte what week 1 wrote. Any
+other tag gets its own report and its own results/figs/<tag>/ -- before week 2
+both paths were hard-coded, so pointing this at another model's OOF file would
+have overwritten the GBM report the week-1 summary cites by commit.
 """
 
 from __future__ import annotations
 
+import argparse
 import subprocess
 from pathlib import Path
 
@@ -84,14 +90,14 @@ def err(oof: pd.DataFrame, target: str) -> pd.Series:
     return (oof[f"{target}_pred"] - oof[target]).abs()
 
 
-def stratified(oof: pd.DataFrame, target: str) -> dict[str, pd.DataFrame]:
+def stratified(oof: pd.DataFrame, target: str, tag: str = "gbm") -> dict[str, pd.DataFrame]:
     """MAE by every cut that might matter, for one target."""
     d = oof.assign(e=err(oof, target), floor_e=(oof[f"{target}_floor"] - oof[target]).abs())
 
     def agg(by):
         g = d.groupby(by, observed=True)
         return pd.DataFrame({
-            "gbm_mae": g["e"].mean(),
+            f"{tag}_mae": g["e"].mean(),
             "floor_mae": g["floor_e"].mean(),
             "ratio": g["floor_e"].mean() / g["e"].mean(),
             "n": g.size(),
@@ -138,14 +144,15 @@ def worst_airfoils(oof: pd.DataFrame, target: str = "cl", n: int = 20) -> pd.Dat
     return out.nlargest(n, "mae")
 
 
-def polar_figures(oof: pd.DataFrame, airfoils: list[str]) -> None:
+def polar_figures(oof: pd.DataFrame, airfoils: list[str], tag: str = "gbm") -> None:
     """cd polars, truth vs prediction, all 5 Re. Should be U-shaped with the
     floor falling as Re rises."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    FIGS.mkdir(parents=True, exist_ok=True)
+    figs = FIGS if tag == "gbm" else FIGS / tag
+    figs.mkdir(parents=True, exist_ok=True)
     for name in airfoils:
         sub = oof[oof["airfoil"] == name]
         if sub.empty:
@@ -158,11 +165,11 @@ def polar_figures(oof: pd.DataFrame, airfoils: list[str]) -> None:
             axes[1].semilogy(grp["alpha"], 10**grp["log10_cd"], "-", lw=1,
                              label=f"Re={re:.0e}")
             axes[1].semilogy(grp["alpha"], 10**grp["log10_cd_pred"], "--", lw=1)
-        axes[0].set(xlabel="alpha (deg)", ylabel="cl", title=f"{name}  (solid=XFOIL, dashed=GBM)")
+        axes[0].set(xlabel="alpha (deg)", ylabel="cl", title=f"{name}  (solid=XFOIL, dashed={tag.upper()})")
         axes[1].set(xlabel="alpha (deg)", ylabel="cd")
         axes[1].legend(fontsize=7)
         fig.tight_layout()
-        fig.savefig(FIGS / f"polar_{name.removesuffix('.dat')}.png", dpi=120)
+        fig.savefig(figs / f"polar_{name.removesuffix('.dat')}.png", dpi=120)
         plt.close(fig)
 
 
@@ -175,10 +182,18 @@ def git_hash() -> str:
 
 
 def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--oof", type=Path, default=OOF,
+                    help="any OOF file written by run_cv.py; the schema is model-independent")
+    ap.add_argument("--tag", default="gbm",
+                    help="names the report, the figure directory and the MAE column")
+    args = ap.parse_args()
+    tag = args.tag
+
     #loads the out of fold (OOF) predictions dataframe
-    oof = pd.read_parquet(OOF)
+    oof = pd.read_parquet(args.oof)
     #initialize a list called lines to accumulate Mardown text for the final report
-    lines = [f"# M3 GBM, 5-fold out-of-fold\n",
+    lines = [f"# M3 {tag.upper()}, 5-fold out-of-fold\n",
              f"- commit: `{git_hash()}`",
              f"- folds: `configs/m3_folds_v1.csv`",
              f"- rows: {len(oof):,}, airfoils: {oof['airfoil'].nunique()}\n"]
@@ -188,15 +203,15 @@ def main() -> None:
     #iterates over each target variable to compute headline statistics
     for target in TARGETS:
         head.append({"target": target,
-                     "gbm_mae": err(oof, target).mean(), #call helper function to compute absolute errors (|predicted - true|)
+                     f"{tag}_mae": err(oof, target).mean(), #call helper function to compute absolute errors (|predicted - true|)
                      "floor_mae": (oof[f"{target}_floor"] - oof[target]).abs().mean()}) #compute mean absolute error for the floor baseline
     cd_err = (10**oof["log10_cd_pred"] - 10**oof["log10_cd"]).abs() #computes additional metrics for cd based on its original units
     cd_floor = (10**oof["log10_cd_floor"] - 10**oof["log10_cd"]).abs()
     #appends these results into the headline statistics dataframe
     head.append({"target": "cd (original units)",
-                 "gbm_mae": cd_err.mean(), "floor_mae": cd_floor.mean()})
+                 f"{tag}_mae": cd_err.mean(), "floor_mae": cd_floor.mean()})
     #asembles into a pandas dataframe 
-    head = pd.DataFrame(head).assign(ratio=lambda d: d.floor_mae / d.gbm_mae)
+    head = pd.DataFrame(head).assign(ratio=lambda d: d["floor_mae"] / d[f"{tag}_mae"])
     #print the headline statistics to the console and append them to the Markdown report
     print(head.to_string(index=False))
     lines += ["## Headline\n", head.to_markdown(index=False), ""]
@@ -205,7 +220,7 @@ def main() -> None:
     for target in TARGETS:
         lines.append(f"\n## {target}\n")
         #stratified is a helper function that breaks down MAE performance by subset (re, zigzag_quantile,etc)
-        for name, table in stratified(oof, target).items():
+        for name, table in stratified(oof, target, tag).items():
             print(f"\n{target} — {name}\n{table.to_string()}")
             lines += [f"### {name}\n", table.to_markdown(), ""]
 
@@ -228,10 +243,11 @@ def main() -> None:
     lines += ["\n## 20 worst airfoils, cl\n", worst.to_markdown(), ""]
 
     #creates plots for the worst 3 performing profiles + NACA0012
-    polar_figures(oof, worst.index[:3].tolist() + ["n0012.dat"])
+    polar_figures(oof, worst.index[:3].tolist() + ["n0012.dat"], tag)
 
-    (RESULTS / "m3_gbm_v1.md").write_text("\n".join(lines))
-    print(f"\nwrote {RESULTS / 'm3_gbm_v1.md'} and {FIGS}/")
+    report = RESULTS / f"m3_{tag}_v1.md"
+    report.write_text("\n".join(lines))
+    print(f"\nwrote {report} and {FIGS if tag == 'gbm' else FIGS / tag}/")
 
 
 if __name__ == "__main__":

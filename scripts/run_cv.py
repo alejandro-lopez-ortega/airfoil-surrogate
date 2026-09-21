@@ -1,60 +1,53 @@
 """
-Five folds, out-of-fold predictions for every row.
+Five folds, out-of-fold predictions for every row -- for any model.
 
-Session E, part 1. Runs the Session D pipeline five times, each holding out a
-different fold, and stitches the test predictions together. Every row ends up
-predicted exactly once, by a model that never saw its airfoil.
+Session A, M3 week 2. The protocol moved to cv_harness.py; this file is the
+command line and the adapters that turn each model into the one signature the
+harness accepts:
 
-Reuses train_gbm.py unchanged -- same split, same floor, same params -- so
-fold 0 reproduces Tuesday's numbers exactly. If it doesn't, something moved
-that shouldn't have.
+    fit_predict(train, val, test) -> ({target: preds}, diag_frame_or_None)
 
-    uv run scripts/run_cv.py
+    uv run scripts/run_cv.py                      # gbm, exactly as week 1
+    uv run scripts/run_cv.py --model linear       # Session F, once written
+    uv run scripts/run_cv.py --model gbm --folds 0 --out /tmp/f0.parquet
 
-~15 min on CPU. Writes results/m3_oof_v1.parquet (~295k rows) and
-results/m3_gain_v1.csv.
+Output names. The GBM keeps week 1's -- analyze_cv.py, compare_neuralfoil.py
+and results/m3_week1_summary.md all point at them:
+
+    gbm      results/m3_oof_v1.parquet          results/m3_gain_v1.csv
+    <model>  results/m3_oof_<model>_v1.parquet  results/m3_diag_<model>_v1.csv
+
+REFACTOR GATE (run once, Monday): the GBM through the new harness must
+reproduce the committed OOF file exactly.
+
+    uv run scripts/run_cv.py --model gbm --out /tmp/oof_refactor.parquet
+    uv run python -c "import pandas as pd; pd.testing.assert_frame_equal(pd.read_parquet('results/m3_oof_v1.parquet'), pd.read_parquet('/tmp/oof_refactor.parquet')); print('identical')"
 """
 
 from __future__ import annotations
 
-import time
+import argparse
 from pathlib import Path
 
-import numpy as np
+import lightgbm as lgb
+import numpy as np  # noqa: F401 -- fit_predict_linear needs it once written
 import pandas as pd
 
-# scripts/ is on sys.path when run this way, so this imports the Session D
-# functions rather than duplicating them.
+# scripts/ is on sys.path when run this way.
 from train_gbm import (
     DATASET, RESULTS, FEATURES, TARGETS, GBM_PARAMS, EARLY_STOPPING_ROUNDS,
-    split_train_val, compute_floor, git_hash,
+    git_hash,
 )
-
-import lightgbm as lgb
-
-N_FOLDS = 5
+from train_gbm import CST_COLS, compute_floor  # noqa: F401 -- for fit_predict_linear
+from cv_harness import N_FOLDS, run_cv, summarize
 
 
-def run_fold(df: pd.DataFrame, fold: int) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Train on the other four folds, predict this one.
-
-    Returns (oof_rows, gain_rows) for this fold.
-    """
-    test = df[df["fold"] == fold]
-    trainval = df[df["fold"] != fold]
-    train, val = split_train_val(trainval)
-
-    assert not set(train["airfoil"]) & set(test["airfoil"]), "train/test overlap"
-    assert not set(val["airfoil"]) & set(test["airfoil"]), "val/test overlap"
-    assert not set(train["airfoil"]) & set(val["airfoil"]), "train/val overlap"
-
-    oof = test[["airfoil", "re", "alpha", "fold", "cl_zigzag", "cd_zigzag",
-                "post_stall", "sweep_reaches_stall", "converged_via",
-                "fit_max_dy", "norm_rotation_deg"] + TARGETS].copy()
-
-    floor_preds = compute_floor(train, test)
-    gain_rows = []
-
+# ----------------------------------------------------------------------------
+# gbm -- week 1's loop body, moved, not changed
+# ----------------------------------------------------------------------------
+def fit_predict_gbm(train: pd.DataFrame, val: pd.DataFrame, test: pd.DataFrame):
+    """One LightGBM regressor per target, early-stopped on val."""
+    preds, gain_rows = {}, []
     for target in TARGETS:
         model = lgb.LGBMRegressor(**GBM_PARAMS)
         model.fit(
@@ -63,62 +56,121 @@ def run_fold(df: pd.DataFrame, fold: int) -> tuple[pd.DataFrame, pd.DataFrame]:
             eval_metric="l2",
             callbacks=[lgb.early_stopping(EARLY_STOPPING_ROUNDS, verbose=False)],
         )
-        oof[f"{target}_pred"] = model.predict(test[FEATURES])
-        oof[f"{target}_floor"] = floor_preds[target]
+        preds[target] = model.predict(test[FEATURES])
 
         gain = pd.Series(model.booster_.feature_importance("gain"), index=FEATURES)
         gain_rows.append(
             gain.rename("gain").to_frame()
-            .assign(fold=fold, target=target, trees=model.best_iteration_)
+            .assign(target=target, trees=model.best_iteration_)
             .rename_axis("feature").reset_index()
         )
+        print(f"  {target:<10} {model.best_iteration_:>6} trees")
 
-        mae = np.mean(np.abs(oof[f"{target}_pred"] - oof[target]))
-        print(f"  {target:<10} {model.best_iteration_:>6} trees   MAE {mae:.5f}")
+    return preds, pd.concat(gain_rows, ignore_index=True)
 
-    return oof, pd.concat(gain_rows, ignore_index=True)
+
+# ----------------------------------------------------------------------------
+# linear -- YOURS (Session F; needs nothing but Monday's harness, so pull it
+# forward if a weekday runs short)
+# ----------------------------------------------------------------------------
+def fit_predict_linear(train: pd.DataFrame, val: pd.DataFrame, test: pd.DataFrame):
+    """The floor, plus a shift that is LINEAR in the 18 CST weights.
+
+        pred(airfoil, re, alpha) = floor(re, alpha) + w . cst(airfoil) + b
+
+    One weight vector per target, fitted by least squares on the training
+    rows' residuals from the floor. No alpha or Re in the linear part: the
+    floor already carries the average polar's whole shape, stall curvature and
+    drag bucket included, which a term linear in alpha could not.
+
+    Why this model and not plain regression on the 20 features. This one is
+    thin-airfoil theory written as a baseline. The camber line is linear in
+    the CST weights -- it is (upper + lower) / 2, and both are linear in their
+    weights -- and thin-airfoil theory makes alpha_L0 and cm_ac linear
+    functionals of the camber line. So to first order, a new airfoil's cl
+    polar is the average polar shifted by a constant that is linear in its CST
+    weights. That is exactly what this fits. For cd it has no such pedigree;
+    "thicker means draggier, log-linearly" is all it can say.
+
+    So the table reads as a ladder, each rung nesting the one below:
+
+        floor            knows no geometry
+        floor + linear   knows first-order geometry -- thin-airfoil theory
+        gbm / mlp        whatever is left: thickness effects on the lift
+                         slope, the bubble, stall, everything nonlinear
+
+    If this lands near the GBM's 0.0615 on cl, the GBM has mostly learned
+    thin-airfoil theory and "removes two thirds of the floor's error" is a
+    less impressive sentence than it sounded. If it lands near the floor's
+    0.195, geometry matters in a way linear cannot express. Write your guess
+    in NOTES.md before running it.
+
+    Steps:
+      1. floor on the TRAINING rows: compute_floor(train, train). In-sample,
+         which is fine -- it is a feature of the fit, not a score.
+      2. floor on the test rows: compute_floor(train, test).
+      3. design matrix: a column of ones, then train[CST_COLS]. np.column_stack.
+      4. per target: w = np.linalg.lstsq(X_train, y_train - floor_train)[0],
+         then pred = floor_test + X_test @ w.
+      5. return (preds, None).
+
+    Fit on `train` only and ignore `val`. There is no early stopping here, so
+    val has no job -- but the GBM and the MLP never fit on those airfoils, and
+    a baseline that quietly trains on 25% more geometry than the models it is
+    a baseline FOR is not one.
+    """
+    raise NotImplementedError("fit_predict_linear is yours -- Session F")
+
+
+MODELS = {
+    "gbm": fit_predict_gbm,
+    "linear": fit_predict_linear,
+    # "mlp": fit_predict_mlp  -- Session D, imported from train_mlp.py
+}
+
+
+def default_paths(model: str, folds: list[int] | None) -> tuple[Path, Path]:
+    partial = "" if folds is None else "_folds" + "".join(map(str, sorted(folds)))
+    if model == "gbm" and not partial:
+        return RESULTS / "m3_oof_v1.parquet", RESULTS / "m3_gain_v1.csv"
+    return (RESULTS / f"m3_oof_{model}{partial}_v1.parquet",
+            RESULTS / f"m3_diag_{model}{partial}_v1.csv")
 
 
 def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", choices=sorted(MODELS), default="gbm")
+    ap.add_argument("--folds", type=int, nargs="+", default=None,
+                    help="subset of folds, for a smoke test; default all five")
+    ap.add_argument("--out", type=Path, default=None,
+                    help="OOF parquet; default depends on --model")
+    ap.add_argument("--diag-out", type=Path, default=None)
+    args = ap.parse_args()
+
+    if args.folds is not None and sorted(args.folds) == list(range(N_FOLDS)):
+        args.folds = None   # all five, by another name
+
+    out, diag_out = default_paths(args.model, args.folds)
+    if args.out is not None:
+        out = args.out
+        diag_out = args.diag_out or out.with_suffix(".diag.csv")
+    elif args.diag_out is not None:
+        diag_out = args.diag_out
+
     df = pd.read_parquet(DATASET)
-    print(f"{len(df):,} rows  {df['airfoil'].nunique()} airfoils  "
+    print(f"{args.model}   {len(df):,} rows  {df['airfoil'].nunique()} airfoils  "
           f"commit {git_hash()}\n")
 
-    oofs, gains = [], []
-    t0 = time.perf_counter()
+    oof, diag = run_cv(df, MODELS[args.model], args.folds)
 
-    for fold in range(N_FOLDS):
-        print(f"fold {fold}  ({time.perf_counter() - t0:.0f}s elapsed)")
-        oof, gain = run_fold(df, fold)
-        oofs.append(oof)
-        gains.append(gain)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    oof.to_parquet(out, index=False)
+    print(f"wrote {out}  ({len(oof):,} rows)")
+    if diag is not None:
+        diag.to_csv(diag_out, index=False)
+        print(f"wrote {diag_out}")
 
-    oof = pd.concat(oofs, ignore_index=True)
-    gain = pd.concat(gains, ignore_index=True)
-
-    # Every row predicted exactly once. If this fails, a fold was skipped or
-    # an airfoil landed in two folds -- either way the CV is not what it says.
-    assert len(oof) == len(df), f"{len(oof)} oof rows vs {len(df)} dataset rows"
-    assert oof.groupby(["airfoil", "re", "alpha"]).size().max() == 1, \
-        "a row was predicted more than once"
-
-    RESULTS.mkdir(exist_ok=True)
-    oof.to_parquet(RESULTS / "m3_oof_v1.parquet", index=False)
-    gain.to_csv(RESULTS / "m3_gain_v1.csv", index=False)
-
-    print(f"\n{time.perf_counter() - t0:.0f}s total")
-    print(f"wrote results/m3_oof_v1.parquet  ({len(oof):,} rows)")
-    print("\nout-of-fold MAE, all rows:")
-    for target in TARGETS:
-        err = np.abs(oof[f"{target}_pred"] - oof[target])
-        floor_err = np.abs(oof[f"{target}_floor"] - oof[target])
-        print(f"  {target:<10} gbm {err.mean():.5f}   floor {floor_err.mean():.5f}"
-              f"   ratio {floor_err.mean() / err.mean():.2f}")
-
-    print("\nper-fold cl MAE (spread tells you how noisy the estimate is):")
-    per_fold = (oof.assign(e=np.abs(oof["cl_pred"] - oof["cl"]))
-                   .groupby("fold")["e"].mean())
-    print(per_fold.to_string())
+    summarize(oof, args.model)
 
 
 if __name__ == "__main__":
