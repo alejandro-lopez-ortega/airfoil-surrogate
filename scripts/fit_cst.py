@@ -15,11 +15,8 @@ The last four are normalization diagnostics, not features. See NOTE 2.
 from __future__ import annotations
 
 import argparse
-from curses import raw
-from sys import audit
 import time
 from pathlib import Path
-from tkinter.font import names
 
 import numpy as np
 import pandas as pd

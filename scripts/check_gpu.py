@@ -1,5 +1,4 @@
 import time
-import numpy
 import torch
 
 print("torch:", torch.__version__, "| cuda:", torch.version.cuda)

@@ -21,7 +21,6 @@ Writes results/m3_fold0_v1.md.
 from __future__ import annotations
 
 import argparse
-from math import perm
 import subprocess
 from pathlib import Path
 
