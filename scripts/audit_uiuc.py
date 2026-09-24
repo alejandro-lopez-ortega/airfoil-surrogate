@@ -9,12 +9,14 @@ Takes raw `AirfoilFile` objects from `uiuc_io` and applies domain checks:
 7. Duplicate consecutive points
 8. T/F name
 9. Blunt trailing edge
+10. Point coverage: the largest chord-wise gap between consecutive points
 """
 
 from __future__ import annotations
 
 import csv
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -93,6 +95,29 @@ def _compute_thickness_and_camber(
     )
 
 
+def _surface_gaps(x: np.ndarray, le_idx: int) -> tuple[float, float, float, float]:
+    """Largest chord-wise gap between consecutive points on each surface.
+
+    Returns (gap_upper, x_gap_upper, gap_lower, x_gap_lower): each gap as a
+    fraction of the file's x-extent, and the x at which it starts. NaN when the
+    file has no interior leading edge to split at -- the ordering screens deal
+    with those files, and a NaN here decides nothing (build_manifest.py's
+    fillna(False)).
+    """
+    n = len(x)
+    if n < 4 or not (0 < le_idx < n - 1):
+        return (np.nan,) * 4
+    span = float(np.max(x) - np.min(x))
+    if span <= 0:
+        return (np.nan,) * 4
+    out: list[float] = []
+    for s in (x[: le_idx + 1][::-1], x[le_idx:]):        # both run LE -> TE
+        dx = np.abs(np.diff(s))
+        k = int(np.argmax(dx))
+        out += [float(dx[k] / span), float(min(s[k], s[k + 1]))]
+    return tuple(out)
+
+
 def audit_single_file(af: AirfoilFile) -> dict[str, Any]:
     """Run all 9 domain checks on a single raw AirfoilFile."""
     xy = af.xy.copy()
@@ -163,6 +188,16 @@ def audit_single_file(af: AirfoilFile) -> dict[str, Any]:
     is_open_contour = bool(te_dx > 0.05)
     is_blunt_te = bool(te_dx <= 0.05 and te_dy > 0.005)
 
+    # 10. Point coverage. MEASUREMENT -- recorded for every file, no threshold
+    #     here; build_manifest.py holds the cut. Inside a gap nothing constrains
+    #     a curve through the points: not the CST fit (fit_max_dy is measured
+    #     only AT the points) and not XFOIL's spline. Nor can max_thickness above
+    #     see one -- it interpolates straight across. Added 23 Sep: b707b has no
+    #     points between 60% chord and the TE on either surface (gap 0.40),
+    #     b707c none aft of 70% (0.30), and both fits invented the rest.
+    gap_up, x_gap_up, gap_lo, x_gap_lo = _surface_gaps(x, le_idx)
+    max_gap = float(np.nanmax([gap_up, gap_lo])) if np.isfinite([gap_up, gap_lo]).any() else np.nan
+
     return {
         "filename": af.path.name,
         "has_name": has_name,
@@ -189,6 +224,11 @@ def audit_single_file(af: AirfoilFile) -> dict[str, Any]:
         "te_dx": round(te_dx, 6) if not np.isnan(te_dx) else np.nan,
         "te_dy": round(te_dy, 6) if not np.isnan(te_dy) else np.nan,
         "is_blunt_te": is_blunt_te,
+        "max_gap": round(max_gap, 5) if not np.isnan(max_gap) else np.nan,
+        "max_gap_upper": round(gap_up, 5) if not np.isnan(gap_up) else np.nan,
+        "x_gap_upper": round(x_gap_up, 4) if not np.isnan(x_gap_up) else np.nan,
+        "max_gap_lower": round(gap_lo, 5) if not np.isnan(gap_lo) else np.nan,
+        "x_gap_lower": round(x_gap_lo, 4) if not np.isnan(x_gap_lo) else np.nan,
         "first_line_numeric": af.first_line_numeric,
         "header_stripped": header_stripped,
         "encoding": af.encoding,

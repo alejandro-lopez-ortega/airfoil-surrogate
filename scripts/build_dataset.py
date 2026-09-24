@@ -10,9 +10,14 @@ constants below.
     uv run scripts/build_dataset.py
     uv run scripts/build_dataset.py --check      # verify existing, no write
 
-Output: data/processed/m3_dataset_v1.parquet, ~295,653 rows.
-Regenerable, so it lives in data/ and stays gitignored -- unlike the fold
-file, which is the anchor it depends on.
+Output: data/processed/m3_dataset_<DATA_VERSION>.parquet (versions.py);
+v1 is ~295,653 rows. Regenerable, so it lives in data/ and stays gitignored --
+unlike the fold file, which is the anchor it depends on.
+
+WHICH AIRFOILS. The version's manifest (versions.MANIFEST) decides, not the
+fold file. v1's manifest is the list XFOIL ran on; v2's is a strict subset of it
+(build_manifest.py asserts that), so v2 reuses v1's polars, geometry and folds
+and only drops airfoils. For v1 the manifest filter below is a no-op.
 """
 
 from __future__ import annotations
@@ -23,14 +28,22 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from make_folds import read_manifest
+from versions import DATA_VERSION, DATASET, MANIFEST
+
+# Inputs -- shared by every data version, never rewritten for v2.
 POLARS = Path("data/processed/m2_polars_v1.csv")
 QC = Path("data/processed/qc_m2_polars_v1.csv")
 GEOMETRY = Path("data/processed/geometry_cst18_v1.csv")
 FOLDS = Path("configs/m3_folds_v1.csv")
+SHAPE_CHECK = Path("data/processed/cst_shape_check_v1.csv")
 #note that out in PARQUET format
-OUT = Path("data/processed/m3_dataset_v1.parquet")
+OUT = DATASET
 
-MANIFEST_AIRFOILS = 1628
+# How many airfoils each version's manifest names. The count catches HOW MANY
+# changed; the named sets below catch WHICH. Fill in v2 once build_manifest.py
+# has written its manifest -- until then building v2 stops and says so.
+MANIFEST_AIRFOILS = {"v1": 1628, "v2": None}
 
 # Airfoils that converged NOWHERE: 0 of 205 rows across all 5 Re and 41 alpha.
 # Not a thinness effect -- t/c runs 4.4% to 27.9% here. 65 of their 80 sweeps
@@ -44,6 +57,27 @@ DEAD_AIRFOILS = {
     "fx61140.dat", "fx61163.dat", "fx62k131.dat", "fx63147.dat",
     "fx69274.dat", "goe451.dat", "kenmar.dat", "la203a.dat",
     "marsden.dat", "mh150.dat", "strand.dat",
+}
+
+# Reconstructions that are not airfoils. From cst_shape_check.py's census of
+# every CST fit on a dense grid: max thickness above SHAPE_T_MAX, or the surfaces
+# crossing by more than |SHAPE_CROSS| anywhere between 2% and 98% chord. Named
+# per version, like DEAD_AIRFOILS, so a change is a named difference and never
+# a silent count. See NOTES.md 23 Sep.
+#   v1: exactly the two Boeing 707 sections whose .dat files have no points aft
+#       of 60% (b707b, gap 0.40) and 70% (b707c, gap 0.30) chord. The fit
+#       invented the rest -- a hump to y = 1.05, surfaces crossing by 0.30 --
+#       with fit_max_dy 0.0011 and 0.0015, blind because it is measured only at
+#       the file's own points. XFOIL splined its own guess across the same gap.
+#   v2: none. build_manifest.py's sparse-coverage screen removes them at the
+#       source; this is the check that it did.
+# The next-worst reconstructions sit far from both cuts: thickest 0.30
+# (ah93w300, a genuinely 30%-thick section), deepest crossing -0.0015 (m9).
+SHAPE_T_MAX = 0.5
+SHAPE_CROSS = -0.01
+NOT_AIRFOILS = {
+    "v1": {"b707b.dat", "b707c.dat"},
+    "v2": set(),
 }
 
 # 18 CST + log10(Re) + alpha. Nothing else. No engineered thickness or camber
@@ -90,6 +124,13 @@ def load_and_join() -> pd.DataFrame:
     join would silently drop rows and the count would still look plausible.
     """
     polars = pd.read_csv(POLARS)
+    manifest = set(read_manifest(MANIFEST))
+    unrun = manifest - set(polars["airfoil"])
+    assert not unrun, (
+        f"{MANIFEST} names {len(unrun)} airfoils XFOIL never ran, e.g. "
+        f"{sorted(unrun)[:5]} -- a later manifest must be a subset of v1's"
+    )
+    polars = polars[polars["airfoil"].isin(manifest)]      # no-op for v1
     qc = pd.read_csv(QC)
     geometry = pd.read_csv(GEOMETRY)
     folds = pd.read_csv(FOLDS)
@@ -164,21 +205,44 @@ def verify(df: pd.DataFrame) -> None:
 
     # A count catches a change in HOW MANY airfoils died. The set catches a
     # SWAP -- 16 in, 16 out, different names, same count, different dataset.
-    # Reads the manifest rather than trusting MANIFEST_AIRFOILS, so a change
-    # to the manifest shows up here too.
-    manifest = {
-        f"{line.strip().removesuffix('.dat')}.dat"
-        for line in FOLDS.read_text().splitlines()[1:]
-        if line.strip()
-        for line in [line.split(",")[0]]
-    }
-    assert len(manifest) == MANIFEST_AIRFOILS, (
-        f"fold file has {len(manifest)} airfoils, expected {MANIFEST_AIRFOILS}"
+    # Reads the version's manifest rather than trusting MANIFEST_AIRFOILS, so a
+    # change to the manifest shows up here too.
+    manifest = set(read_manifest(MANIFEST))
+    expected_n = MANIFEST_AIRFOILS[DATA_VERSION]
+    assert expected_n is not None, (
+        f"{MANIFEST} names {len(manifest)} airfoils. Check that against "
+        f"build_manifest.py's printout, then set MANIFEST_AIRFOILS['{DATA_VERSION}']."
     )
+    assert len(manifest) == expected_n, (
+        f"{MANIFEST} has {len(manifest)} airfoils, expected {expected_n}"
+    )
+    fold_file = set(pd.read_csv(FOLDS)["airfoil"])
+    assert manifest <= fold_file, (
+        f"{len(manifest - fold_file)} manifest airfoils have no fold"
+    )
+
+    # Dead = in the manifest, no converged row. v1 fixed the set; a later
+    # manifest can only have dropped some of it, never added or revived one.
     dead = manifest - set(df["airfoil"])
-    assert dead == DEAD_AIRFOILS, (
-        f"dead set changed: newly dead {sorted(dead - DEAD_AIRFOILS)}, "
-        f"revived {sorted(DEAD_AIRFOILS - dead)}"
+    expected_dead = DEAD_AIRFOILS & manifest
+    assert dead == expected_dead, (
+        f"dead set changed: newly dead {sorted(dead - expected_dead)}, "
+        f"revived {sorted(expected_dead - dead)}"
+    )
+    if DEAD_AIRFOILS - manifest:
+        print(f"dead airfoils this manifest excludes up front: "
+              f"{sorted(DEAD_AIRFOILS - manifest)}")
+
+    # Every reconstruction in the dataset is an airfoil -- except the ones this
+    # version names. For v2 that is none.
+    shape = pd.read_csv(SHAPE_CHECK).set_index("airfoil")
+    shape = shape.loc[sorted(set(df["airfoil"]))]
+    bad = set(shape.index[(shape["t_max"] > SHAPE_T_MAX)
+                          | (shape["t_min_interior"] < SHAPE_CROSS)])
+    expected_bad = NOT_AIRFOILS[DATA_VERSION]
+    assert bad == expected_bad, (
+        f"non-airfoil reconstructions changed: new {sorted(bad - expected_bad)}, "
+        f"gone {sorted(expected_bad - bad)}"
     )
 
     #non-finite value assertion
@@ -202,8 +266,8 @@ def verify(df: pd.DataFrame) -> None:
         train = set(df.loc[df["fold"] != k, "airfoil"])
         assert not (test & train), f"fold {k}: {len(test & train)} airfoils on both sides"
 
-    print(f"{len(df):,} rows  {df['airfoil'].nunique()} airfoils "
-          f"({MANIFEST_AIRFOILS} manifest - {len(dead)} dead)  "
+    print(f"data {DATA_VERSION}: {len(df):,} rows  {df['airfoil'].nunique()} airfoils "
+          f"({len(manifest)} manifest - {len(dead)} dead)  "
           f"{len(FEATURES)} features  {len(TARGETS)} targets")
     print(f"per fold: {df.groupby('fold').size().tolist()}")
     print(f"per Re:   {df.groupby('re').size().to_dict()}")

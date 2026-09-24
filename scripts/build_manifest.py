@@ -25,12 +25,26 @@ largest TE gap. So per-screen counts sum to more than the exclusion total,
 and both numbers are reported. The data card needs the breakdown, not just
 the total.
 
+VERSIONS. v1 (configs/airfoils_m2.txt) is the list XFOIL ran on and is never
+rewritten -- this script refuses to overwrite an existing manifest. v2 adds one
+screen, sparse_coverage (23 Sep, see c_sparse_coverage), and is written to its
+own file with --parent pointing at v1: every v2 airfoil must be a v1 airfoil
+and everything v1 had that v2 lacks must carry the new flag, so v2 reuses v1's
+polars and no XFOIL rerun is needed. --tag keeps the two versions' included /
+excluded CSVs apart.
+
 Usage:
+    # v1, as run in M2
     uv run scripts/build_manifest.py \
         --audit data/processed/uiuc_audit.csv \
         --raw-dir data/raw/uiuc \
         --manifest configs/airfoils_m2.txt \
         --out-dir data/processed
+
+    # v2
+    uv run scripts/build_manifest.py \
+        --manifest configs/airfoils_m2_v2.txt --parent configs/airfoils_m2.txt \
+        --tag m2_v2
 """
 
 from __future__ import annotations
@@ -51,6 +65,25 @@ import pandas as pd
 # -- geometry well outside what an integral BL method was built for.
 THICKNESS_MIN = 0.04
 THICKNESS_MAX = 0.30
+
+# Largest chord-wise gap between consecutive points on either surface, as a
+# fraction of chord (audit_uiuc.py, max_gap). YOURS to set, after looking at the
+# distribution in your own audit -- until then this script stops.
+#
+# Evidence gathered 23 Sep, both independent of any model:
+#   dose-response -- six complete UIUC files, points deleted over the aft chord
+#     of both surfaces, refitted with fit_cst.fit_one. Largest distance between
+#     the fit and the TRUE surface inside the gap:
+#         gap   0.10-0.20   0.25          0.30          0.40
+#               <= 0.004    0.002-0.007   0.004-0.015   0.017-0.068
+#     i.e. at the fit's own noise up to 0.20, departing between 0.20 and 0.25.
+#     fit_max_dy was flat across every gap size: it cannot see one.
+#   corpus preview -- AeroSandbox's copy of UIUC (2,174 files, 2,112 accepted by
+#     the v1 screens): median max_gap 0.050, 99th pct 0.103, max 0.162 (b737b),
+#     and NOTHING between 0.16 and 0.30. It lacks b707b/b707c.
+#   the two known cases -- b707b 0.40 (fit hump to y = 1.05), b707c 0.30
+#     (surfaces crossing by 0.30).
+GAP_MAX = None
 
 
 # ---------------------------------------------------------------------------
@@ -99,6 +132,20 @@ def c_too_thick(d: pd.DataFrame) -> pd.Series:
     return d.max_thickness > THICKNESS_MAX
 
 
+def c_sparse_coverage(d: pd.DataFrame) -> pd.Series:
+    """max_gap > GAP_MAX -- the file leaves a stretch of chord with no points,
+    so both the CST fit and XFOIL's spline invent the shape there. Added 23 Sep
+    (M3 week 2): found through the MLP's predictions on b707b (cd ~ 5.5e11) and
+    b707c, but the criterion is geometric and blind to every outcome, like
+    THICKNESS_MAX before it. EXPECT: fill in from your audit -- at least b707b
+    (0.40) and b707c (0.30)."""
+    assert GAP_MAX is not None, (
+        "GAP_MAX is unset. Look at the max_gap distribution in the audit, "
+        "choose the cut, and record why beside the constant."
+    )
+    return d.max_gap > GAP_MAX
+
+
 def c_no_thickness(d: pd.DataFrame) -> pd.Series:
     """max_thickness is NaN -- the audit could not measure the section.
     EXPECT 0. If this fires, investigate the file rather than the threshold."""
@@ -113,11 +160,13 @@ CRITERIA = (
     ("too_thin", c_too_thin),
     ("too_thick", c_too_thick),
     ("no_thickness", c_no_thickness),
+    ("sparse_coverage", c_sparse_coverage),
 )
 
 # Audit columns worth carrying into the two outputs for later reference.
 KEEP_COLS = ("filename", "max_thickness", "x_max_thickness", "max_camber",
-             "point_count", "n_elements", "te_gap", "is_blunt_te")
+             "point_count", "n_elements", "te_gap", "is_blunt_te",
+             "max_gap", "x_gap_upper", "x_gap_lower")
 
 
 # ---------------------------------------------------------------------------
@@ -161,7 +210,8 @@ def build(d: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
 
 
 def write_manifest(path: Path, included: pd.DataFrame, n_total: int,
-                   flags: pd.DataFrame, audit_path: Path) -> None:
+                   flags: pd.DataFrame, audit_path: Path,
+                   parent: Path | None = None) -> None:
     """Plain filenames, one per line. The '#' header is provenance and is
     stripped by load_airfoil_profiles, so run_batch.py reads it directly."""
     n_excl = int(flags.any(axis=1).sum())
@@ -177,10 +227,37 @@ def write_manifest(path: Path, included: pd.DataFrame, n_total: int,
         "#",
         "# Every criterion is geometric and a priori. Nothing is excluded for",
         "# hanging or failing to converge -- see build_manifest.py docstring.",
-        "",
     ]
+    if parent is not None:
+        head += [
+            f"# subset of : {parent} -- polars, geometry and folds reused;",
+            "#             no XFOIL rerun (build_manifest.py checks the subset)",
+        ]
+    head += [""]
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(head) + "\n".join(included.filename) + "\n")
+
+
+def check_subset(included: pd.DataFrame, flags: pd.DataFrame,
+                 d: pd.DataFrame, parent: Path) -> None:
+    """A later manifest may only DROP airfoils from its parent, and only through
+    the screen added since. Anything else means the audit or an older screen
+    changed underneath -- stop, rather than build a dataset on it."""
+    from make_folds import read_manifest
+    old = set(read_manifest(parent))
+    new = set(included.filename)
+    added = new - old
+    assert not added, f"{len(added)} airfoils not in {parent}: {sorted(added)[:5]}"
+    dropped = old - new
+    d = d.sort_values("filename").reset_index(drop=True)
+    by_name = flags.set_index(d["filename"])
+    other = [f for f in dropped if not by_name.loc[f, "sparse_coverage"]]
+    assert not other, (
+        f"{len(other)} dropped for a reason other than sparse_coverage: "
+        f"{sorted(other)[:5]} -- an older screen or the audit changed"
+    )
+    print(f"subset of {parent}: {len(old)} -> {len(new)}, "
+          f"dropped {sorted(dropped)}")
 
 
 def main() -> int:
@@ -195,12 +272,24 @@ def main() -> int:
     ap.add_argument("--out-dir", type=Path, default=Path("data/processed"))
     ap.add_argument("--re-count", type=int, default=5,
                     help="only used to print the resulting job count")
+    ap.add_argument("--parent", type=Path, default=None,
+                    help="the manifest this one must be a subset of (v2: v1's)")
+    ap.add_argument("--tag", default="m2",
+                    help="prefix for the included/excluded CSVs (v2: m2_v2)")
     args = ap.parse_args()
+
+    if args.manifest.exists():
+        raise SystemExit(
+            f"{args.manifest} exists. Refusing to overwrite -- datasets and "
+            f"results are keyed to it. Delete it deliberately, or write a new "
+            f"version.")
 
     #convert the audit csv into a dataframe, then build the included and excluded dataframes and the flags dataframe
     d = pd.read_csv(args.audit)
     #main driver function that builds the included, excluded, and flags dataframes from the audit dataframe
     included, excluded, flags = build(d)
+    if args.parent is not None:
+        check_subset(included, flags, d, args.parent)
 
     # Check explicitly that every filename in the manifest exists in the raw directory. 
     # This is a sanity check to ensure that the manifest does not reference any files 
@@ -214,9 +303,9 @@ def main() -> int:
     # Then write the included and excluded dataframes to CSV files in the output directory. 
     # Finally, write the manifest file with the included filenames and provenance information.
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    included.to_csv(args.out_dir / "m2_included.csv", index=False)
-    excluded.to_csv(args.out_dir / "m2_excluded.csv", index=False)
-    write_manifest(args.manifest, included, len(d), flags, args.audit)
+    included.to_csv(args.out_dir / f"{args.tag}_included.csv", index=False)
+    excluded.to_csv(args.out_dir / f"{args.tag}_excluded.csv", index=False)
+    write_manifest(args.manifest, included, len(d), flags, args.audit, args.parent)
 
     print(f"audit {args.audit}  {len(d)} files")
     for c in flags.columns:
@@ -226,8 +315,8 @@ def main() -> int:
           "   (screens overlap; sum above is higher)")
     print(f"  {'ACCEPTED':16s} {len(included):5d}"
           f"   -> {len(included)*args.re_count} jobs at {args.re_count} Re")
-    print(f"\n{args.manifest}\n{args.out_dir/'m2_included.csv'}"
-          f"\n{args.out_dir/'m2_excluded.csv'}")
+    print(f"\n{args.manifest}\n{args.out_dir / f'{args.tag}_included.csv'}"
+          f"\n{args.out_dir / f'{args.tag}_excluded.csv'}")
     return 0
 
 
