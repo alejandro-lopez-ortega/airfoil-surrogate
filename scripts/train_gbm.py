@@ -15,21 +15,22 @@ decoration.
     uv run scripts/train_gbm.py                 # fold 0
     uv run scripts/train_gbm.py --fold 2
 
-Writes results/m3_fold0_v1.md.
+Writes results/m3_fold0_<DATA_VERSION>.md (see versions.py).
 """
 
 from __future__ import annotations
 
 import argparse
 import subprocess
-from pathlib import Path
 
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
 
-DATASET = Path("data/processed/m3_dataset_v1.parquet")
-RESULTS = Path("results")
+# The dataset version and every versioned path live in versions.py. DATASET and
+# RESULTS are re-exported from here because the other scripts import them from
+# this module.
+from versions import DATA_VERSION, DATASET, RESULTS, versioned  # noqa: F401
 
 CST_COLS = [f"u{i}" for i in range(8)] + [f"l{i}" for i in range(8)] + \
            ["le_weight", "te_thickness"]
@@ -233,7 +234,7 @@ def main() -> None:
     print(diag.groupby(pd.qcut(diag["cl_zigzag"], 5))["abs_err"].mean())
 
     RESULTS.mkdir(exist_ok=True)
-    out = RESULTS / f"m3_fold{args.fold}_v1.md"
+    out = versioned(f"m3_fold{args.fold}", "md")
     out.write_text(
         f"# M3 fold {args.fold}: floor vs GBM\n\n"
         f"- commit: `{git_hash()}`\n"
@@ -252,7 +253,7 @@ def main() -> None:
     for t in TARGETS:
         oof[f"{t}_pred"] = gbm_preds[t]
         oof[f"{t}_floor"] = floor_preds[t]
-    oof.to_parquet(RESULTS / f"m3_oof_fold{args.fold}_v1.parquet", index=False)
+    oof.to_parquet(versioned(f"m3_oof_fold{args.fold}", "parquet"), index=False)
 
 
 if __name__ == "__main__":

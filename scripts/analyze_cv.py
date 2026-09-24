@@ -1,14 +1,16 @@
 """What the five folds actually say.
 
-Session E, part 2. Reads results/m3_oof_v1.parquet and writes the tables and
+Session E, part 2. Reads results/m3_oof_<v>.parquet and writes the tables and
 sanity checks that make up the week's deliverable. No training here -- this
 reruns in seconds, so iterate on it freely.
 
     uv run scripts/analyze_cv.py                      # the GBM, as in week 1
     uv run scripts/analyze_cv.py --oof results/m3_oof_mlp_v1.parquet --tag mlp
 
-Writes results/m3_<tag>_v1.md and figures. With the defaults that is
-results/m3_gbm_v1.md and results/figs/, byte-for-byte what week 1 wrote. Any
+Writes results/m3_<tag>_<v>.md and figures, <v> being DATA_VERSION from
+versions.py. With the defaults and v1 that is results/m3_gbm_v1.md and
+results/figs/, byte-for-byte what week 1 wrote; later versions put figures
+under results/figs/<v>/. Any
 other tag gets its own report and its own results/figs/<tag>/ -- before week 2
 both paths were hard-coded, so pointing this at another model's OOF file would
 have overwritten the GBM report the week-1 summary cites by commit.
@@ -23,9 +25,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-RESULTS = Path("results")
-OOF = RESULTS / "m3_oof_v1.parquet"
-FIGS = RESULTS / "figs"
+from versions import FIGS, versioned
+
+OOF = versioned("m3_oof", "parquet")
 
 TARGETS = ["cl", "log10_cd", "cm"]
 
@@ -245,7 +247,7 @@ def main() -> None:
     #creates plots for the worst 3 performing profiles + NACA0012
     polar_figures(oof, worst.index[:3].tolist() + ["n0012.dat"], tag)
 
-    report = RESULTS / f"m3_{tag}_v1.md"
+    report = versioned(f"m3_{tag}", "md")
     report.write_text("\n".join(lines))
     print(f"\nwrote {report} and {FIGS if tag == 'gbm' else FIGS / tag}/")
 

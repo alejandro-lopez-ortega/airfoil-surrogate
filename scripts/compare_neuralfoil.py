@@ -1,8 +1,8 @@
 """
 NeuralFoil vs the GBM, against XFOIL truth, on identical rows.
 
-Session F part 2. Reads results/neuralfoil_v1.parquet and
-results/m3_oof_v1.parquet.
+Session F part 2. Reads results/neuralfoil_v1.parquet (an input, per airfoil,
+reused by every data version) and results/m3_oof_<v>.parquet.
 
 Order matters: anomalies first. nf_cd tops out at 7.89 and nf_confidence
 bottoms at 5.6e-308, and if those rows are in the comparison they will dominate
@@ -10,7 +10,7 @@ any RMSE without appearing in a median.
 
     uv run scripts/compare_neuralfoil.py
 
-Writes results/m3_neuralfoil_ref_v1.md.
+Writes results/m3_neuralfoil_ref_<v>.md.
 """
 
 from __future__ import annotations
@@ -20,9 +20,10 @@ from pathlib import Path
 
 import pandas as pd
 
-RESULTS = Path("results")
-NF = RESULTS / "neuralfoil_v1.parquet"
-OOF = RESULTS / "m3_oof_v1.parquet"
+from versions import RESULTS, versioned
+
+NF = RESULTS / "neuralfoil_v1.parquet"        # input: not versioned with the dataset
+OOF = versioned("m3_oof", "parquet")
 POLARS = Path("data/processed/m2_polars_v1.csv")
 
 ZIGZAG_THRESHOLD = 0.148
@@ -155,8 +156,9 @@ def main() -> None:
     lines += ["## analysis_confidence vs converged\n",
               c.groupby("converged")["nf_confidence"].describe().to_markdown(), ""]
 
-    (RESULTS / "m3_neuralfoil_ref_v1.md").write_text("\n".join(lines))
-    print(f"\nwrote {RESULTS / 'm3_neuralfoil_ref_v1.md'}")
+    report = versioned("m3_neuralfoil_ref", "md")
+    report.write_text("\n".join(lines))
+    print(f"\nwrote {report}")
 
 
 if __name__ == "__main__":

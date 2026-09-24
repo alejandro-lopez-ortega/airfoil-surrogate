@@ -14,8 +14,10 @@ harness accepts:
 Output names. The GBM keeps week 1's -- analyze_cv.py, compare_neuralfoil.py
 and results/m3_week1_summary.md all point at them:
 
-    gbm      results/m3_oof_v1.parquet          results/m3_gain_v1.csv
-    <model>  results/m3_oof_<model>_v1.parquet  results/m3_diag_<model>_v1.csv
+    gbm      results/m3_oof_<v>.parquet          results/m3_gain_<v>.csv
+    <model>  results/m3_oof_<model>_<v>.parquet  results/m3_diag_<model>_<v>.csv
+
+<v> is DATA_VERSION from versions.py; with v1 these are exactly week 1's names.
 
 REFACTOR GATE (run once, Monday): the GBM through the new harness must
 reproduce the committed OOF file exactly.
@@ -35,9 +37,10 @@ import pandas as pd
 
 # scripts/ is on sys.path when run this way.
 from train_gbm import (
-    DATASET, RESULTS, FEATURES, TARGETS, GBM_PARAMS, EARLY_STOPPING_ROUNDS,
+    DATASET, FEATURES, TARGETS, GBM_PARAMS, EARLY_STOPPING_ROUNDS,
     git_hash,
 )
+from versions import versioned
 from train_gbm import CST_COLS, compute_floor  # noqa: F401 -- for fit_predict_linear
 from cv_harness import N_FOLDS, run_cv, summarize
 
@@ -136,9 +139,9 @@ MODELS = {
 def default_paths(model: str, folds: list[int] | None) -> tuple[Path, Path]:
     partial = "" if folds is None else "_folds" + "".join(map(str, sorted(folds)))
     if model == "gbm" and not partial:
-        return RESULTS / "m3_oof_v1.parquet", RESULTS / "m3_gain_v1.csv"
-    return (RESULTS / f"m3_oof_{model}{partial}_v1.parquet",
-            RESULTS / f"m3_diag_{model}{partial}_v1.csv")
+        return versioned("m3_oof", "parquet"), versioned("m3_gain", "csv")
+    return (versioned(f"m3_oof_{model}{partial}", "parquet"),
+            versioned(f"m3_diag_{model}{partial}", "csv"))
 
 
 def main() -> None:

@@ -33,8 +33,8 @@ WHAT IT MEASURES -- none of it assumes the hypothesis
 Takes val predictions already computed (z-units) rather than the model, so this
 module imports nothing from train_mlp and there is no import cycle.
 
-Writes results/m3_mlp_tails_<tag>_v1.md, and the test predictions to
-results/m3_mlp_preds_<tag>_v1.parquet -- a SCRATCH file, do not commit it.
+Writes results/m3_mlp_tails_<tag>_<v>.md, and the test predictions to
+results/m3_mlp_preds_<tag>_<v>.parquet -- a SCRATCH file, do not commit it.
 Thursday's five-fold harness run writes the OOF that gets tracked.
 """
 
@@ -44,6 +44,7 @@ import numpy as np
 import pandas as pd
 
 from train_gbm import CST_COLS, FEATURES, RESULTS, TARGETS, git_hash
+from versions import versioned
 
 Z_BINS = [0, 2, 3, 4, 6, np.inf]
 
@@ -148,7 +149,7 @@ def tail_diagnostics(test: pd.DataFrame, val: pd.DataFrame, sc,
 
     # ---- write ---------------------------------------------------------------
     RESULTS.mkdir(exist_ok=True)
-    report = RESULTS / f"m3_mlp_tails_{tag}_v1.md"
+    report = versioned(f"m3_mlp_tails_{tag}", "md")
     report.write_text("\n".join(md))
 
     keep = [c for c in ["airfoil", "re", "alpha", "fold", "cl_zigzag", "post_stall"]
@@ -157,6 +158,6 @@ def tail_diagnostics(test: pd.DataFrame, val: pd.DataFrame, sc,
     for t in TARGETS:
         preds[f"{t}_mlp"] = mlp[t]
         preds[f"{t}_gbm"] = gbm[t]
-    scratch = RESULTS / f"m3_mlp_preds_{tag}_v1.parquet"
+    scratch = versioned(f"m3_mlp_preds_{tag}", "parquet")
     preds.to_parquet(scratch, index=False)
     print(f"\nwrote {report}\nwrote {scratch}   <- scratch, do not commit")

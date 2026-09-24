@@ -52,7 +52,7 @@ from analyze_cv import lift_curve_slopes
 from tail_diagnostics import tail_diagnostics
 
 
-FIGS = RESULTS / "figs"
+from versions import FIGS, versioned  # noqa: E402
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -637,7 +637,7 @@ def run_gate(fold: int = 0) -> None:
     print("\nGATE PASSED -- the torch path reproduces the closed-form answer.")
 
     RESULTS.mkdir(exist_ok=True)
-    out = RESULTS / f"m3_mlp_gate_fold{fold}_v1.md"
+    out = versioned(f"m3_mlp_gate_fold{fold}", "md")
     out.write_text(
         f"# M3 Session B: linear gate (hidden=[])\n\n"
         f"- commit: `{git_hash()}`\n"
@@ -727,7 +727,9 @@ def gbm_fold_preds(test: pd.DataFrame, fold: int) -> dict[str, np.ndarray]:
     meaningful at all.
     """
     cols = ["airfoil", "re", "alpha", "fold"] + [f"{t}_pred" for t in TARGETS]
-    oof = pd.read_parquet(RESULTS / "m3_oof_v1.parquet", columns=cols)
+    # The GBM of the SAME data version -- comparing across versions would pair
+    # rows from two different datasets.
+    oof = pd.read_parquet(versioned("m3_oof", "parquet"), columns=cols)
     oof = oof[oof["fold"] == fold]
     m = test[["airfoil", "re", "alpha"]].merge(
         oof, on=["airfoil", "re", "alpha"], how="left", validate="one_to_one")
@@ -796,7 +798,7 @@ def run_fold(fold: int = 0, seed: int = SEED, hidden: list[int] | None = None,
 
     # ---- curves, before any MAE
     RESULTS.mkdir(exist_ok=True)
-    history.to_csv(RESULTS / f"m3_mlp_curves_{tag}_v1.csv", index=False)
+    history.to_csv(versioned(f"m3_mlp_curves_{tag}", "csv"), index=False)
     plot_curves(history, best_epoch, FIGS / f"mlp_curves_{tag}.png")
     per_target_best = {t: int(history.loc[history[f"val_mae_{t}"].idxmin(), "epoch"])
                        for t in TARGETS}
@@ -807,7 +809,7 @@ def run_fold(fold: int = 0, seed: int = SEED, hidden: list[int] | None = None,
           f"(val/train {gap['val_loss'] / gap['train_loss']:.1f}x)")
     print(f"{history['seconds'].iloc[-1]:.0f}s, "
           f"{1000 * history['seconds'].iloc[-1] / len(history):.0f} ms/epoch")
-    print(f"curves: {RESULTS / f'm3_mlp_curves_{tag}_v1.csv'}, "
+    print(f"curves: {versioned(f'm3_mlp_curves_{tag}', 'csv')}, "
           f"{FIGS / f'mlp_curves_{tag}.png'}  <- look at these first\n")
 
     # ---- numbers: floor / GBM / MLP on the same rows, same scorer
@@ -845,14 +847,15 @@ def run_fold(fold: int = 0, seed: int = SEED, hidden: list[int] | None = None,
           f"~0.12 is this dataset, ~0.11 is thin-airfoil theory)\n{slopes.to_string()}")
 
     tail_diagnostics(test, val, sc, predict(model, X_val), mlp, gbm, tag)
-    out = RESULTS / f"m3_mlp_{tag}_v1.md"
+    out = versioned(f"m3_mlp_{tag}", "md")
     out.write_text(
         f"# M3 Session C: MLP on fold {fold}, seed {seed}\n\n"
         f"- commit: `{git_hash()}`\n"
         f"- params: `{p}`, {n_par:,} parameters, device `{DEVICE}`\n"
         f"- stopping on `{STOP_METRIC}`; best epoch {best_epoch} of {len(history)}; "
         f"per-target val-MAE minima {per_target_best}\n"
-        f"- curves: `m3_mlp_curves_{tag}_v1.csv`, `figs/mlp_curves_{tag}.png`\n\n"
+        f"- curves: `{versioned(f'm3_mlp_curves_{tag}', 'csv').name}`, "
+        f"`{(FIGS / f'mlp_curves_{tag}.png').relative_to(RESULTS)}`\n\n"
         f"## MAE\n\n{wide.to_markdown()}\n\n"
         f"## cl MAE by Re\n\n{by_re.to_markdown()}\n\n"
         f"## Lift-curve slope, median by Re\n\n{slopes.to_markdown()}\n"

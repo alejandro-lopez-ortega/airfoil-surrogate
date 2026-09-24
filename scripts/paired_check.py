@@ -24,7 +24,8 @@ largest cd each predicts anywhere on its polars.
     uv run scripts/paired_check.py            # rule: max |w| > 2
     uv run scripts/paired_check.py 5          # stricter
 
-Reads results/m3_oof_v1.parquet (GBM, week 1) and results/m3_oof_mlp_v1.parquet.
+Reads results/m3_oof_<v>.parquet (GBM) and results/m3_oof_mlp_<v>.parquet, both
+of the same data version (versions.py).
 Prints only; Friday's compare_models.py writes the report.
 """
 
@@ -34,7 +35,8 @@ import sys
 
 import pandas as pd
 
-from train_gbm import DATASET, RESULTS
+from train_gbm import DATASET
+from versions import versioned
 
 KEY = ["airfoil", "re", "alpha"]
 W = [f"u{i}" for i in range(8)] + [f"l{i}" for i in range(8)]
@@ -44,8 +46,8 @@ def main() -> None:
     pd.set_option("display.width", 200)
     fmt = lambda x: f"{x:.4g}"                                       # noqa: E731
 
-    g = pd.read_parquet(RESULTS / "m3_oof_v1.parquet")
-    m = pd.read_parquet(RESULTS / "m3_oof_mlp_v1.parquet")
+    g = pd.read_parquet(versioned("m3_oof", "parquet"))
+    m = pd.read_parquet(versioned("m3_oof_mlp", "parquet"))
     d = g.merge(m[KEY + [c for c in m.columns if c.endswith("_pred")]],
                 on=KEY, suffixes=("_gbm", "_mlp"), validate="one_to_one")
     assert len(d) == len(g) == len(m), "rows lost in the join"
