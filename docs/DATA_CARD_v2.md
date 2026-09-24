@@ -449,12 +449,13 @@ therefore a judgement informed by the fit, not a measurement of XFOIL.
 
 ### 7.10 Figures in v1's card that do not reproduce
 v1's §7.3–7.4 figures — the `cl_zigzag` medians (0.253, 0.105, 0.065, 0.045,
-0.030), the 1×10⁵ slope and R² medians (0.1250, 0.963), the 357 / 1-of-1,554
-counts — and §8's oscillation threshold (0.148) do **not** reproduce from v1's
-own QC file under any sweep filter tried (`n_converged` ≥ 1, 3, 5, 10, 20;
-`slope_n_fit` ≥ 5, 10). They most likely come from an earlier QC run during
-development. Every *qualitative* claim they supported holds on the committed
-files; the values in this card are recomputed. v1's §6 reproduces exactly.
+0.030), the 1×10⁵ slope and R² medians (0.1250, 0.963) and the 357 / 1-of-1,554
+counts — do **not** reproduce from v1's own QC file under any sweep filter
+tried (`n_converged` ≥ 1, 3, 5, 10, 20; `slope_n_fit` ≥ 5, 10). They most
+likely come from an earlier QC run during development. Every *qualitative*
+claim they supported holds on the committed files; the values in this card are
+recomputed. v1's §6 reproduces exactly, and so does §8's oscillation threshold
+(0.148 is the 99th percentile of `cl_zigzag` at 1×10⁷).
 
 ---
 
@@ -471,7 +472,7 @@ from the QC file — all thresholds the consumer's to choose:
 | sparse | `n_converged < 10` |
 | truncated peak | `a_clmax == a_max_conv` → `cl_max` unusable |
 | slope unreliable | `slope_r2 < 0.95` |
-| oscillating | `cl_zigzag` above the high-Re 99th percentile (⟨P99⟩ at 1×10⁷, `card_stats.py`; v1's card stated 0.148, which does not reproduce — §7.10) |
+| oscillating | `cl_zigzag` above the high-Re 99th percentile (0.148, at 1×10⁷ — unchanged from v1; `card_stats.py`) |
 | interrupted | `timed_out` → rows above the hang are *unattempted* |
 
 **Use the failures.** `converged` is a label, not missing data. A model that

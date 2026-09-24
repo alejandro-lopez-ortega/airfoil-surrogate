@@ -113,8 +113,10 @@ INT_GAP_MAX = 0.25
 #
 # NaN TRAP: `d.max_thickness < 0.04` is False when max_thickness is NaN, so a
 # file the audit could not measure would slip through as accepted. That is what
-# c_no_thickness exists to catch. Currently 0 files, and it should stay 0 --
-# if it ever fires, the audit failed on that file and you want to know.
+# c_no_thickness exists to catch. It fires on exactly one file, naca1 (the
+# NACA-1 cowl, a single surface with nothing to measure a thickness between),
+# which open_contour also catches. Anything beyond naca1 means the audit
+# failed on a file and you want to know.
 
 def c_multi_element(d: pd.DataFrame) -> pd.Series:
     """Slotted / multi-body configurations. EXPECT 4:
@@ -178,7 +180,9 @@ def c_sparse_interior(d: pd.DataFrame) -> pd.Series:
 
 def c_no_thickness(d: pd.DataFrame) -> pd.Series:
     """max_thickness is NaN -- the audit could not measure the section.
-    EXPECT 0. If this fires, investigate the file rather than the threshold."""
+    EXPECT 1: naca1, a nacelle-inlet cowl drawn as a single surface (also
+    open_contour; data card §5). Any other file firing here means the audit
+    failed on it: investigate the file rather than the threshold."""
     return d.max_thickness.isna()
 
 

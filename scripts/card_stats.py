@@ -11,7 +11,14 @@ trusted. Where a published number does not reproduce, the card's definition
 differs from the one here -- fix the definition, not the card.
 
 Truncated peak is printed two ways because the card does not state its
-denominator; whichever reproduces the published v1 row is the card's.
+denominator; on the committed files both reproduce the published v1 row.
+
+KNOWN, 24 Sep: v1's §7.3-7.4 figures (zigzag medians, 1e5 slope and R^2, the
+357 / 1-of-1,554 counts) do NOT reproduce from the committed QC file under any
+sweep filter tried (n_converged >= 1, 3, 5, 10, 20; slope_n_fit >= 5, 10) --
+most likely they came from an earlier QC run during development. Every
+qualitative claim holds; the v2 card reports these recomputed values. §6 and
+§8's 0.148 (the 1e7 99th percentile) do reproduce.
 
     uv run scripts/card_stats.py
 """
@@ -46,6 +53,7 @@ CARD_V1 = {
     **{f"{RE_LABEL[r]} hangs": v for r, v in zip(RES, (67, 137, 78, 41, 23))},
     **{f"{RE_LABEL[r]} truncated peak %": v for r, v in zip(RES, (20.0, 38.3, 50.3, 75.8, 92.7))},
     **{f"{RE_LABEL[r]} median cl_zigzag": v for r, v in zip(RES, (0.253, 0.105, 0.065, 0.045, 0.030))},
+    "1e7 cl_zigzag p99": 0.148,
     "1e5 median slope": 0.1250, "1e5 median slope_r2": 0.963, "1e6 median slope_r2": 0.999,
     "negative slopes": 10, "negative slopes at 1e5": 10,
     "smooth at 1e7, sawtooth at 1e5": 357, "sawtooth at 1e7": 1, "zigzag defined at 1e7": 1554,
@@ -88,6 +96,10 @@ def stats(names: set[str], rows, meta, qc, audit) -> dict:
     neg = q["slope_linear"] < 0
     s["negative slopes"] = int(neg.sum())
     s["negative slopes at 1e5"] = int((neg & (q["re"] == 1e5)).sum())
+
+    # §8's "high-Re 99th percentile" is at 1e7: 0.1478 on v1's files, the card's
+    # 0.148 (checked 24 Sep; Re >= 3e6 gives 0.172 and does not match).
+    s["1e7 cl_zigzag p99"] = q.loc[q["re"] == 1e7, "cl_zigzag"].quantile(0.99)
 
     z = q.pivot_table(index="airfoil", columns="re", values="cl_zigzag")
     both = z[[1e5, 1e7]].dropna()
