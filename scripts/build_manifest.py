@@ -26,10 +26,11 @@ and both numbers are reported. The data card needs the breakdown, not just
 the total.
 
 VERSIONS. v1 (configs/airfoils_m2.txt) is the list XFOIL ran on and is never
-rewritten -- this script refuses to overwrite an existing manifest. v2 adds one
-screen, sparse_coverage (23 Sep, see c_sparse_coverage), and is written to its
-own file with --parent pointing at v1: every v2 airfoil must be a v1 airfoil
-and everything v1 had that v2 lacks must carry the new flag, so v2 reuses v1's
+rewritten -- this script refuses to overwrite an existing manifest. v2 adds two
+point-coverage screens, sparse_te and sparse_interior (23-24 Sep, see the
+constants), and is written to its own file with --parent pointing at v1: every
+v2 airfoil must be a v1 airfoil and everything v1 had that v2 lacks must carry
+one of the new flags, so v2 reuses v1's
 polars and no XFOIL rerun is needed. --tag keeps the two versions' included /
 excluded CSVs apart.
 
@@ -66,24 +67,41 @@ import pandas as pd
 THICKNESS_MIN = 0.04
 THICKNESS_MAX = 0.30
 
-# Largest chord-wise gap between consecutive points on either surface, as a
-# fraction of chord (audit_uiuc.py, max_gap). YOURS to set, after looking at the
-# distribution in your own audit -- until then this script stops.
+# Point coverage (23-24 Sep). TWO screens, because where a gap sits matters more
+# than how long it is. CST's class function x**0.5 * (1 - x) is zero at the TE,
+# so the TE point carries no shape information: a gap running from the last real
+# point to the TE is polynomial EXTRAPOLATION, a gap with points on both sides is
+# interpolation (audit_uiuc._gap_parts). Found by noticing that the 707 gaps are
+# the only ones that run all the way to the trailing edge.
 #
-# Evidence gathered 23 Sep, both independent of any model:
-#   dose-response -- six complete UIUC files, points deleted over the aft chord
-#     of both surfaces, refitted with fit_cst.fit_one. Largest distance between
-#     the fit and the TRUE surface inside the gap:
-#         gap   0.10-0.20   0.25          0.30          0.40
-#               <= 0.004    0.002-0.007   0.004-0.015   0.017-0.068
-#     i.e. at the fit's own noise up to 0.20, departing between 0.20 and 0.25.
-#     fit_max_dy was flat across every gap size: it cannot see one.
-#   corpus preview -- AeroSandbox's copy of UIUC (2,174 files, 2,112 accepted by
-#     the v1 screens): median max_gap 0.050, 99th pct 0.103, max 0.162 (b737b),
-#     and NOTHING between 0.16 and 0.30. It lacks b707b/b707c.
-#   the two known cases -- b707b 0.40 (fit hump to y = 1.05), b707c 0.30
-#     (surfaces crossing by 0.30).
-GAP_MAX = None
+# Both as a fraction of chord. YOURS to set, each after looking at its own
+# distribution in the audit; until then this script stops.
+#
+# Dose-response: five complete UIUC files, the same gap planted both ways and
+# refitted with fit_cst.fit_one; largest fit-vs-true distance inside the gap:
+#     gap         0.10     0.15         0.20         0.30         0.40
+#     interior   <=0.004  <=0.003      <=0.003      0.004-0.015  0.017-0.068
+#     terminal   <=0.005  0.003-0.010  0.008-0.019  0.036-0.137  0.16-1.08
+# b707a with a terminal 0.40 gap invents 1.075 of chord; the real b707b's hump
+# is 1.054. fit_max_dy was flat across every case: it measures only at points.
+#
+# Corpus, 1,628 v1 airfoils, max_gap before the split: median 0.054, 99th pct
+# 0.113; tail b737b .162, b737a .186, goe711 .200, n8h12 .202, du861372 .205,
+# b737c .217 (all six overlays clean), then b707c .300, e49 .338, b707b .401.
+#
+# Chosen 24 Sep on the split distributions, 1,628 v1 airfoils:
+#   term_gap  99th pct 0.100; the cluster of files whose last point sits at 90%
+#             chord tops out at 0.101 (dose-response: at the fit's own noise).
+#             Then NOTHING until b707c 0.300, b707b 0.401. The cut sits mid-band,
+#             where the terminal dose-response departs from noise.
+#   int_gap   99th pct 0.111; b737b .162, b737a .186, goe711 .200, n8h12 .202,
+#             du861372 .205, b737c .217 -- all six overlays clean. Then nothing
+#             until e49 .338. The cut sits past every file verified clean and
+#             before the interior dose-response departs (0.30).
+#   le_gap    max 0.026 (clarkk): every file is dense at the leading edge. No
+#             screen needed; recorded so that stays checked.
+TERM_GAP_MAX = 0.15
+INT_GAP_MAX = 0.25
 
 
 # ---------------------------------------------------------------------------
@@ -132,18 +150,30 @@ def c_too_thick(d: pd.DataFrame) -> pd.Series:
     return d.max_thickness > THICKNESS_MAX
 
 
-def c_sparse_coverage(d: pd.DataFrame) -> pd.Series:
-    """max_gap > GAP_MAX -- the file leaves a stretch of chord with no points,
-    so both the CST fit and XFOIL's spline invent the shape there. Added 23 Sep
-    (M3 week 2): found through the MLP's predictions on b707b (cd ~ 5.5e11) and
-    b707c, but the criterion is geometric and blind to every outcome, like
-    THICKNESS_MAX before it. EXPECT: fill in from your audit -- at least b707b
-    (0.40) and b707c (0.30)."""
-    assert GAP_MAX is not None, (
-        "GAP_MAX is unset. Look at the max_gap distribution in the audit, "
+def c_sparse_te(d: pd.DataFrame) -> pd.Series:
+    """term_gap > TERM_GAP_MAX -- nothing between the last real point and the
+    trailing edge, so the CST fit extrapolates and XFOIL's spline guesses.
+    Added 24 Sep (M3 week 2); found through the MLP's predictions on b707b
+    (cd ~ 5.5e11) and b707c, but geometric and blind to every outcome, like
+    THICKNESS_MAX before it. EXPECT 2: b707b (0.401), b707c (0.300) -- both
+    with nothing between 60% / 70% chord and the trailing edge."""
+    assert TERM_GAP_MAX is not None, (
+        "TERM_GAP_MAX is unset. Look at the term_gap distribution in the audit, "
         "choose the cut, and record why beside the constant."
     )
-    return d.max_gap > GAP_MAX
+    return d.term_gap > TERM_GAP_MAX
+
+
+def c_sparse_interior(d: pd.DataFrame) -> pd.Series:
+    """int_gap > INT_GAP_MAX -- a stretch inside the chord with no points. The
+    fit interpolates across it, roughly ten times more gently than it
+    extrapolates past the last point, hence the looser cut. EXPECT 1: e49
+    (0.338) -- 24 points, lower surface empty from 45% to 79% chord."""
+    assert INT_GAP_MAX is not None, (
+        "INT_GAP_MAX is unset. Look at the int_gap distribution in the audit, "
+        "choose the cut, and record why beside the constant."
+    )
+    return d.int_gap > INT_GAP_MAX
 
 
 def c_no_thickness(d: pd.DataFrame) -> pd.Series:
@@ -160,13 +190,17 @@ CRITERIA = (
     ("too_thin", c_too_thin),
     ("too_thick", c_too_thick),
     ("no_thickness", c_no_thickness),
-    ("sparse_coverage", c_sparse_coverage),
+    ("sparse_te", c_sparse_te),
+    ("sparse_interior", c_sparse_interior),
 )
+
+# The screens added since v1. A later manifest may drop an airfoil only through one of these.
+NEW_SCREENS = ("sparse_te", "sparse_interior")
 
 # Audit columns worth carrying into the two outputs for later reference.
 KEEP_COLS = ("filename", "max_thickness", "x_max_thickness", "max_camber",
              "point_count", "n_elements", "te_gap", "is_blunt_te",
-             "max_gap", "x_gap_upper", "x_gap_lower")
+             "term_gap", "int_gap", "le_gap", "max_gap")
 
 
 # ---------------------------------------------------------------------------
@@ -241,7 +275,7 @@ def write_manifest(path: Path, included: pd.DataFrame, n_total: int,
 def check_subset(included: pd.DataFrame, flags: pd.DataFrame,
                  d: pd.DataFrame, parent: Path) -> None:
     """A later manifest may only DROP airfoils from its parent, and only through
-    the screen added since. Anything else means the audit or an older screen
+    the screens added since (NEW_SCREENS). Anything else means the audit or an older screen
     changed underneath -- stop, rather than build a dataset on it."""
     from make_folds import read_manifest
     old = set(read_manifest(parent))
@@ -251,9 +285,9 @@ def check_subset(included: pd.DataFrame, flags: pd.DataFrame,
     dropped = old - new
     d = d.sort_values("filename").reset_index(drop=True)
     by_name = flags.set_index(d["filename"])
-    other = [f for f in dropped if not by_name.loc[f, "sparse_coverage"]]
+    other = [f for f in dropped if not by_name.loc[f, list(NEW_SCREENS)].any()]
     assert not other, (
-        f"{len(other)} dropped for a reason other than sparse_coverage: "
+        f"{len(other)} dropped for a reason other than {NEW_SCREENS}: "
         f"{sorted(other)[:5]} -- an older screen or the audit changed"
     )
     print(f"subset of {parent}: {len(old)} -> {len(new)}, "

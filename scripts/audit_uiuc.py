@@ -10,6 +10,7 @@ Takes raw `AirfoilFile` objects from `uiuc_io` and applies domain checks:
 8. T/F name
 9. Blunt trailing edge
 10. Point coverage: the largest chord-wise gap between consecutive points
+11. Where the gap sits: at the trailing edge, in the interior, at the leading edge
 """
 
 from __future__ import annotations
@@ -118,6 +119,34 @@ def _surface_gaps(x: np.ndarray, le_idx: int) -> tuple[float, float, float, floa
     return tuple(out)
 
 
+def _gap_parts(s: np.ndarray, span: float) -> tuple[float, float, float]:
+    """(le_gap, interior_gap, terminal_gap) for one surface's x-stations, each
+    as a fraction of the file's x-extent.
+
+    WHY THE SPLIT (24 Sep). CST's class function x**0.5 * (1 - x) is ZERO at the
+    trailing edge, so the TE point is satisfied whatever the weights are: it
+    carries no information about the shape. A gap that runs from the last real
+    point to the TE is therefore polynomial EXTRAPOLATION; a gap with points on
+    both sides is interpolation. Planted on complete files, the terminal kind
+    invents ~10x more at every size (0.40: up to 1.08 of chord terminal vs 0.068
+    interior; b707b's actual hump is 1.054). x**0.5 is zero at the LE too, so the
+    same holds there in principle -- recorded, though every file is dense there.
+
+    Points within 0.1% of chord of either end are treated as AT that end, so a
+    file with two points stacked at the TE (blunt edges, duplicated closures)
+    still reports its real terminal gap rather than zero.
+    """
+    eps = 1e-3 * span
+    x_le, x_te = float(np.min(s)), float(np.max(s))
+    inner = np.sort(s[(s > x_le + eps) & (s < x_te - eps)])
+    if len(inner) == 0:
+        return (np.nan,) * 3
+    le = (inner[0] - x_le) / span
+    te = (x_te - inner[-1]) / span
+    it = float(np.max(np.diff(inner))) / span if len(inner) > 1 else 0.0
+    return float(le), it, float(te)
+
+
 def audit_single_file(af: AirfoilFile) -> dict[str, Any]:
     """Run all 9 domain checks on a single raw AirfoilFile."""
     xy = af.xy.copy()
@@ -198,6 +227,17 @@ def audit_single_file(af: AirfoilFile) -> dict[str, Any]:
     gap_up, x_gap_up, gap_lo, x_gap_lo = _surface_gaps(x, le_idx)
     max_gap = float(np.nanmax([gap_up, gap_lo])) if np.isfinite([gap_up, gap_lo]).any() else np.nan
 
+    # 11. The same gaps, split by WHERE they sit -- see _gap_parts. The screens
+    #     in build_manifest.py read term_gap and int_gap; le_gap is recorded so
+    #     the leading edge stays checked.
+    le_u = it_u = te_u = le_l = it_l = te_l = np.nan
+    span = float(np.max(x) - np.min(x)) if N > 0 else 0.0
+    if N >= 4 and 0 < le_idx < N - 1 and span > 0:
+        le_u, it_u, te_u = _gap_parts(x[: le_idx + 1], span)
+        le_l, it_l, te_l = _gap_parts(x[le_idx:], span)
+    _mx = lambda a, b: float(np.nanmax([a, b])) if np.isfinite([a, b]).any() else np.nan  # noqa: E731
+    term_gap, int_gap, le_gap = _mx(te_u, te_l), _mx(it_u, it_l), _mx(le_u, le_l)
+
     return {
         "filename": af.path.name,
         "has_name": has_name,
@@ -229,6 +269,13 @@ def audit_single_file(af: AirfoilFile) -> dict[str, Any]:
         "x_gap_upper": round(x_gap_up, 4) if not np.isnan(x_gap_up) else np.nan,
         "max_gap_lower": round(gap_lo, 5) if not np.isnan(gap_lo) else np.nan,
         "x_gap_lower": round(x_gap_lo, 4) if not np.isnan(x_gap_lo) else np.nan,
+        "term_gap": round(term_gap, 5) if not np.isnan(term_gap) else np.nan,
+        "term_gap_upper": round(te_u, 5) if not np.isnan(te_u) else np.nan,
+        "term_gap_lower": round(te_l, 5) if not np.isnan(te_l) else np.nan,
+        "int_gap": round(int_gap, 5) if not np.isnan(int_gap) else np.nan,
+        "int_gap_upper": round(it_u, 5) if not np.isnan(it_u) else np.nan,
+        "int_gap_lower": round(it_l, 5) if not np.isnan(it_l) else np.nan,
+        "le_gap": round(le_gap, 5) if not np.isnan(le_gap) else np.nan,
         "first_line_numeric": af.first_line_numeric,
         "header_stripped": header_stripped,
         "encoding": af.encoding,
