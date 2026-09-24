@@ -51,6 +51,7 @@ from analyze_cv import lift_curve_slopes
 
 from tail_diagnostics import tail_diagnostics
 
+
 FIGS = RESULTS / "figs"
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -66,6 +67,14 @@ MLP_PARAMS = dict(
     max_epochs=500,
     patience=30,          # Session C
 )
+
+# What early stopping watches, decided Wed 23 Sep, on principle and before any
+# result under it existed. Under val MSE one validation airfoil (b707b, an
+# ill-conditioned CST fit at 128 sigma) carried 43% of the criterion and in
+# effect chose the epoch. MAE gives every row linear pull instead of quadratic,
+# and it is the metric we report. Stopping only: the TRAINING loss stays MSE
+# (decision 5). Every place that decides or checks "best" reads this constant.
+STOP_METRIC = "val_mae"
 
 # The gate's own settings, and the reasons they differ from v0:
 #   weight_decay=0  -- the target is the least-squares optimum EXACTLY, and
@@ -275,15 +284,22 @@ def lstsq_reference(Xz: np.ndarray, yz: np.ndarray, Xz_test: np.ndarray) -> np.n
 
 
 @torch.no_grad()
-def evaluate(model: nn.Module, X: torch.Tensor, y: torch.Tensor) -> tuple[float, np.ndarray]:
-    """Loss over a whole frame, and MSE per target, both in z-units.
+def evaluate(model: nn.Module, X: torch.Tensor, y: torch.Tensor,
+             prefix: str = "val_") -> dict[str, float]:
+    """Every metric over a whole frame, in z-units, as one flat dict:
 
-    One forward pass: 47k x 256 floats is nothing on the GPU. The mean over all
-    elements is exactly what nn.MSELoss computes in training, so val_loss and
-    train_loss are the same quantity and can share an axis.
+        {prefix}loss          MSE over all elements -- what nn.MSELoss computes
+                              in training, so val_loss and train_loss share an axis
+        {prefix}mae           MAE over all elements -- STOP_METRIC
+        {prefix}mse_<target>  per target; reads as roughly (1 - R^2)
+        {prefix}mae_<target>  per target
 
-    Per-target MSE in z-units reads as roughly (1 - R^2) against the TRAINING
-    distribution, which is what makes the three targets comparable on one plot.
+    A dict so the trainer can `row.update(...)` it and never needs editing when
+    a metric is added. In z-units each target is scaled by its own training
+    spread, so the mean over targets weights cl, log10_cd and cm equally --
+    the same weighting the joint network is trained under.
+
+    One forward pass: 47k x 256 floats is nothing on the GPU.
 
     Leaves the model in eval mode. Mine, not yours, on purpose: the restore
     check below re-runs it after training, and a check that shares its
@@ -291,8 +307,14 @@ def evaluate(model: nn.Module, X: torch.Tensor, y: torch.Tensor) -> tuple[float,
     being wrong -- which is the one thing it is for.
     """
     model.eval()
-    per_target = ((model(X) - y) ** 2).mean(dim=0)
-    return float(per_target.mean()), per_target.cpu().numpy()
+    err = model(X) - y
+    mse_t = (err ** 2).mean(dim=0).tolist()
+    mae_t = err.abs().mean(dim=0).tolist()
+    out = {f"{prefix}loss": float(np.mean(mse_t)), f"{prefix}mae": float(np.mean(mae_t))}
+    for t, a, b in zip(TARGETS, mse_t, mae_t):
+        out[f"{prefix}mse_{t}"] = a
+        out[f"{prefix}mae_{t}"] = b
+    return out
 
 def train_early_stopping(model: nn.Module,
                          X_tr: torch.Tensor, y_tr: torch.Tensor,
@@ -307,15 +329,17 @@ def train_early_stopping(model: nn.Module,
     same MSELoss, same `total += loss.item() * len(idx)`. No scheduler -- v0 is
     constant LR (decision 3). Four things are new.
 
-    1. VALIDATE EVERY EPOCH with `evaluate(model, X_val, y_val)`, above. It
-       returns (val_loss, per_target_mse) and leaves the model in EVAL mode --
+    1. VALIDATE EVERY EPOCH with `m = evaluate(model, X_val, y_val)`, above.
+       It returns a flat dict of every metric, keys already prefixed "val_",
+       and leaves the model in EVAL mode --
        so `model.train()` goes at the TOP of each epoch, not once before the
        loop. With no dropout and no batchnorm both modes compute the same
        thing, so getting this wrong costs nothing today. Build the habit
        anyway: a Friday dropout experiment would otherwise train with dropout
        switched off from epoch 2, and nothing would tell you.
 
-    2. TRACK THE BEST. Improvement means val_loss < best so far, strictly. On
+    2. TRACK THE BEST on m[STOP_METRIC] -- val MAE since Wed 23 Sep, not
+       val_loss. Improvement means strictly less than the best so far. On
        improvement: remember the epoch, save the weights, reset the counter.
        Otherwise add one to it. Stop after `patience` consecutive epochs with
        no improvement -- so if the best is epoch b, the run is exactly
@@ -399,26 +423,24 @@ def train_early_stopping(model: nn.Module,
             #accumulate the total loss
             total += loss.item() * len(idx)
         #evaluation on the validation set, compute the validation loss and per-target MSE
-        val_loss, per_target_mse = evaluate(model, X_val, y_val)
+        m = evaluate(model, X_val, y_val)
         #best so far? strict <, the same definition the checker uses
-        improved = val_loss < best_val_loss
+        improved = m[STOP_METRIC] < best_val_loss
         if improved:
-            best_val_loss = val_loss
+            best_val_loss = m[STOP_METRIC]
             best_state = copy.deepcopy(model.state_dict())
             since_best = 0
         else:
             since_best += 1
 
         #one row per epoch log
-        row = {"epoch": epoch, "train_loss": total / n_tr, "val_loss": val_loss,
+        row = {"epoch": epoch, "train_loss": total / n_tr, **m,
                "seconds": time.perf_counter() - t0, "best": improved}
         # per_target_mse is an array, ZIP with targets so they correspond to a name
-        for t, mse in zip(TARGETS, per_target_mse):       
-            row[f"val_mse_{t}"] = float(mse)
         history.append(row)
         if log_every and epoch % log_every == 0:
             print(f"    epoch {epoch:>4}  train {row['train_loss']:.6f}  "
-                  f"val {val_loss:.6f}{'  *' if improved else ''}")
+                  f"val {m[STOP_METRIC]:.6f}{'  *' if improved else ''}")
 
         #early stopping check
         if since_best >= patience:
@@ -432,21 +454,59 @@ def train_early_stopping(model: nn.Module,
 
 def _check_history(history: pd.DataFrame, patience: int, max_epochs: int) -> int:
     """The contract, checked. Returns the best epoch."""
-    want = ["epoch", "train_loss", "val_loss", "seconds"] + [f"val_mse_{t}" for t in TARGETS]
+    want = (["epoch", "train_loss", "val_loss", "val_mae", "seconds"]
+            + [f"val_{k}_{t}" for k in ("mse", "mae") for t in TARGETS])
     missing = [c for c in want if c not in history.columns]
     assert not missing, f"history is missing columns {missing}"
     assert history["epoch"].tolist() == list(range(1, len(history) + 1)), \
         "epochs must be 1, 2, 3, ... with none skipped"
     assert np.isfinite(history[want].to_numpy(float)).all(), "non-finite value in history"
 
-    best_epoch = int(history.loc[history["val_loss"].idxmin(), "epoch"])
+    best_epoch = int(history.loc[history[STOP_METRIC].idxmin(), "epoch"])
     if len(history) < max_epochs:
         assert len(history) == best_epoch + patience, (
             f"best epoch {best_epoch}, patience {patience}, so the run should be "
             f"{best_epoch + patience} epochs long; it was {len(history)}. "
-            f"Check when the no-improvement counter is compared with patience."
+            f"Check when the no-improvement counter is compared with patience, "
+            f"and that the trainer tracks the best on {STOP_METRIC}."
         )
     return best_epoch
+
+def fit_predict_mlp(train: pd.DataFrame, val: pd.DataFrame, test: pd.DataFrame,
+                    seed: int = SEED) -> tuple[dict[str, np.ndarray], pd.DataFrame]:
+    """Fit an MLP on the training data and predict on the test data.
+
+    Returns:
+        preds:   {target: 1-D array}, ORIGINAL units, in test's row order
+        history: the trainer's per-epoch DataFrame (the harness stamps the fold)
+    """
+    p = MLP_PARAMS
+
+    sc = Standardizer().fit(train)          # train, and no other frame
+    X_tr, y_tr = to_tensor(sc.transform_features(train)), to_tensor(sc.transform_targets(train))
+    X_val, y_val = to_tensor(sc.transform_features(val)), to_tensor(sc.transform_targets(val))
+    X_test = to_tensor(sc.transform_features(test))
+
+    # One seed, set BEFORE the model exists: controls init and batch order.
+    torch.manual_seed(seed)
+    model = build_mlp(p["hidden"]).to(DEVICE)
+
+    history = train_early_stopping(
+        model, X_tr, y_tr, X_val, y_val,
+        lr=p["lr"], weight_decay=p["weight_decay"], batch_size=p["batch_size"],
+        max_epochs=p["max_epochs"], patience=p["patience"],
+    )
+
+    # The two checks: the history contract, then the restore.
+    _check_history(history, p["patience"], p["max_epochs"])
+    best = history[STOP_METRIC].min()
+    assert abs(evaluate(model, X_val, y_val)[STOP_METRIC] - best) <= 1e-5 * best, \
+        "restore failed"
+
+    # z-units -> original units, then one 1-D array per target.
+    y_hat = sc.inverse_transform_targets(predict(model, X_test))
+    preds = {t: y_hat[:, i] for i, t in enumerate(TARGETS)}
+    return preds, history
 
 
 def plot_curves(history: pd.DataFrame, best_epoch: int, path) -> None:
@@ -458,19 +518,21 @@ def plot_curves(history: pd.DataFrame, best_epoch: int, path) -> None:
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.2))
     ax = axes[0]
     ax.semilogy(history["epoch"], history["train_loss"], lw=1, label="train")
-    ax.semilogy(history["epoch"], history["val_loss"], lw=1, label="val")
+    ax.semilogy(history["epoch"], history["val_loss"], lw=1, label="val MSE")
+    ax.semilogy(history["epoch"], history["val_mae"], lw=1.4, label="val MAE (stops)")
     ax.axvline(best_epoch, ls=":", c="k", lw=1, label=f"best {best_epoch}")
-    ax.set(xlabel="epoch", ylabel="MSE, z-units", title="loss")
+    ax.set(xlabel="epoch", ylabel="z-units", title=f"train MSE, val MSE, val MAE  "
+           f"(stopping on {STOP_METRIC})")
     ax.legend(fontsize=8)
 
     ax = axes[1]
     for t in TARGETS:
-        col = f"val_mse_{t}"
+        col = f"val_mae_{t}"
         line, = ax.semilogy(history["epoch"], history[col], lw=1, label=t)
         e = history.loc[history[col].idxmin()]
         ax.plot(e["epoch"], e[col], "o", ms=5, color=line.get_color())
     ax.axvline(best_epoch, ls=":", c="k", lw=1)
-    ax.set(xlabel="epoch", ylabel="val MSE, z-units  (~ 1 - R^2)",
+    ax.set(xlabel="epoch", ylabel="val MAE, z-units",
            title="validation, per target  (dots: each target's own minimum)")
     ax.legend(fontsize=8)
     fig.tight_layout()
@@ -642,7 +704,8 @@ def run_overfit(n_airfoils: int = 10, seed: int = SEED,
                           batch_size=batch_size, max_epochs=epochs, cosine=True,
                           log_every=50)
     #evaluate the model on the same overfitting subset
-    _, per_target = evaluate(model, X, y)
+    m = evaluate(model, X, y, prefix="train_")
+    per_target = [m[f"train_mse_{t}"] for t in TARGETS]
 
     #calculate the drop in training loss from the first to the last epoch
     drop = history[0] / history[-1]
@@ -681,7 +744,9 @@ def run_fold(fold: int = 0, seed: int = SEED, hidden: list[int] | None = None,
         p["hidden"] = hidden
     if max_epochs is not None:
         p["max_epochs"] = max_epochs
-    tag = f"fold{fold}_s{seed}"
+    # The stop metric is in the name, so the committed MSE-stopped fold-0 files
+    # (tag fold0_s42) stay as history and nothing under the new rule overwrites them.
+    tag = f"fold{fold}_s{seed}_{STOP_METRIC.removeprefix('val_')}"
 
     df = pd.read_parquet(DATASET)
     test = df[df["fold"] == fold]
@@ -708,18 +773,24 @@ def run_fold(fold: int = 0, seed: int = SEED, hidden: list[int] | None = None,
 
     # ---- the restore check: the only thing that catches the state_dict trap
     best_epoch = _check_history(history, p["patience"], p["max_epochs"])
-    best_val = float(history["val_loss"].min())
-    last_val = float(history["val_loss"].iloc[-1])
-    val_now, _ = evaluate(model, X_val, y_val)
-    print(f"\nbest epoch {best_epoch}  val {best_val:.6f}   "
-          f"last epoch {len(history)}  val {last_val:.6f}   after restore {val_now:.6f}")
+    best_val = float(history[STOP_METRIC].min())
+    last_val = float(history[STOP_METRIC].iloc[-1])
+    val_now = evaluate(model, X_val, y_val)[STOP_METRIC]
+    print(f"\nstopping on {STOP_METRIC}:  best epoch {best_epoch}  {best_val:.6f}   "
+          f"last epoch {len(history)}  {last_val:.6f}   after restore {val_now:.6f}")
     if best_epoch == len(history):
         print("warning: best epoch is the last one (max_epochs reached) -- "
               "the restore check below cannot tell right from wrong this run")
     if abs(val_now - best_val) > 1e-5 * best_val:
-        hint = (" It matches the LAST epoch: state_dict() was saved by reference."
-                if abs(val_now - last_val) <= 1e-5 * last_val else "")
-        raise AssertionError(f"restore failed: val loss after restore {val_now:.6f}, "
+        mse_epoch = history.loc[history["val_loss"].idxmin()]
+        if abs(val_now - last_val) <= 1e-5 * last_val:
+            hint = " It matches the LAST epoch: state_dict() was saved by reference."
+        elif abs(val_now - mse_epoch[STOP_METRIC]) <= 1e-5 * mse_epoch[STOP_METRIC]:
+            hint = (f" It matches epoch {int(mse_epoch['epoch'])}, the best on val_loss: "
+                    f"the trainer is still tracking val_loss, not {STOP_METRIC}.")
+        else:
+            hint = ""
+        raise AssertionError(f"restore failed: {STOP_METRIC} after restore {val_now:.6f}, "
                              f"best logged {best_val:.6f}.{hint}")
     print("restore ok -- the model holds the best epoch's weights")
 
@@ -727,12 +798,12 @@ def run_fold(fold: int = 0, seed: int = SEED, hidden: list[int] | None = None,
     RESULTS.mkdir(exist_ok=True)
     history.to_csv(RESULTS / f"m3_mlp_curves_{tag}_v1.csv", index=False)
     plot_curves(history, best_epoch, FIGS / f"mlp_curves_{tag}.png")
-    per_target_best = {t: int(history.loc[history[f"val_mse_{t}"].idxmin(), "epoch"])
+    per_target_best = {t: int(history.loc[history[f"val_mae_{t}"].idxmin(), "epoch"])
                        for t in TARGETS}
     gap = history.loc[history["epoch"] == best_epoch].iloc[0]
     print(f"\nper-target validation minimum at epoch: {per_target_best}  "
-          f"(stopped on the sum: {best_epoch})")
-    print(f"at the best epoch: train {gap['train_loss']:.4f}  val {gap['val_loss']:.4f}  "
+          f"(val MAE; stopped on the mean: {best_epoch})")
+    print(f"at the best epoch, MSE: train {gap['train_loss']:.4f}  val {gap['val_loss']:.4f}  "
           f"(val/train {gap['val_loss'] / gap['train_loss']:.1f}x)")
     print(f"{history['seconds'].iloc[-1]:.0f}s, "
           f"{1000 * history['seconds'].iloc[-1] / len(history):.0f} ms/epoch")
@@ -779,7 +850,8 @@ def run_fold(fold: int = 0, seed: int = SEED, hidden: list[int] | None = None,
         f"# M3 Session C: MLP on fold {fold}, seed {seed}\n\n"
         f"- commit: `{git_hash()}`\n"
         f"- params: `{p}`, {n_par:,} parameters, device `{DEVICE}`\n"
-        f"- best epoch {best_epoch} of {len(history)}; per-target minima {per_target_best}\n"
+        f"- stopping on `{STOP_METRIC}`; best epoch {best_epoch} of {len(history)}; "
+        f"per-target val-MAE minima {per_target_best}\n"
         f"- curves: `m3_mlp_curves_{tag}_v1.csv`, `figs/mlp_curves_{tag}.png`\n\n"
         f"## MAE\n\n{wide.to_markdown()}\n\n"
         f"## cl MAE by Re\n\n{by_re.to_markdown()}\n\n"

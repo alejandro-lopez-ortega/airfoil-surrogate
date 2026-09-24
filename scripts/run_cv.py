@@ -121,11 +121,15 @@ def fit_predict_linear(train: pd.DataFrame, val: pd.DataFrame, test: pd.DataFram
     """
     raise NotImplementedError("fit_predict_linear is yours -- Session F")
 
+def fit_predict_mlp(train, val, test):
+    """Defined in train_mlp.py; imported here so torch loads only when asked for."""
+    from train_mlp import fit_predict_mlp as _fit_predict_mlp
+    return _fit_predict_mlp(train, val, test)
 
 MODELS = {
     "gbm": fit_predict_gbm,
     "linear": fit_predict_linear,
-    # "mlp": fit_predict_mlp  -- Session D, imported from train_mlp.py
+    "mlp": fit_predict_mlp
 }
 
 
