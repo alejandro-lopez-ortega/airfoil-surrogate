@@ -43,7 +43,7 @@ OUT = DATASET
 # How many airfoils each version's manifest names. The count catches HOW MANY
 # changed; the named sets below catch WHICH. Fill in v2 once build_manifest.py
 # has written its manifest -- until then building v2 stops and says so.
-MANIFEST_AIRFOILS = {"v1": 1628, "v2": None}
+MANIFEST_AIRFOILS = {"v1": 1628, "v2": 1625}
 
 # Airfoils that converged NOWHERE: 0 of 205 rows across all 5 Re and 41 alpha.
 # Not a thinness effect -- t/c runs 4.4% to 27.9% here. 65 of their 80 sweeps
