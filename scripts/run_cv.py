@@ -122,7 +122,16 @@ def fit_predict_linear(train: pd.DataFrame, val: pd.DataFrame, test: pd.DataFram
     a baseline that quietly trains on 25% more geometry than the models it is
     a baseline FOR is not one.
     """
-    raise NotImplementedError("fit_predict_linear is yours -- Session F")
+    floor_train = compute_floor(train, train)
+    floor_test = compute_floor(train, test)
+    X_train = np.column_stack([np.ones(len(train)), train[CST_COLS]])
+    X_test = np.column_stack([np.ones(len(test)), test[CST_COLS]])
+    preds = {}
+    for target in TARGETS:
+        y_train = train[target].to_numpy()
+        w = np.linalg.lstsq(X_train, y_train - floor_train[target], rcond=None)[0]
+        preds[target] = floor_test[target] + X_test @ w
+    return preds, None
 
 def fit_predict_mlp(train, val, test):
     """v0 (MLP_PARAMS). Defined in train_mlp.py; imported here so torch loads

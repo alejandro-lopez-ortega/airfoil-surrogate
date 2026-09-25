@@ -11,6 +11,8 @@ Writes results/m3_models_<v>.md.
 
 MODELS (any missing file is skipped and said so)
   floor            per-(Re, alpha) training mean -- knows no geometry
+  linear           the floor plus a shift linear in the 18 CST weights: thin-
+                   airfoil theory written as a baseline (run_cv.fit_predict_linear)
   gbm              LightGBM, near-default, never tuned
   mlp_v0           the pre-registered MLP (MLP_PARAMS), untuned
   mlp_tuned        the sweep's winner (MLP_TUNED)
@@ -51,6 +53,7 @@ KEY = ["airfoil", "re", "alpha"]
 BAR = 0.003
 OOFS = {
     "gbm": versioned("m3_oof", "parquet"),
+    "linear": versioned("m3_oof_linear", "parquet"),
     "mlp_v0": versioned("m3_oof_mlp", "parquet"),
     "mlp_tuned": versioned("m3_oof_mlp_tuned", "parquet"),
     "mlp_tuned_clamp": versioned("m3_oof_mlp_tuned_clamp", "parquet"),
@@ -96,7 +99,10 @@ def load() -> tuple[pd.DataFrame, list[str]]:
         models.append("neuralfoil")
     else:
         print(f"  (skipping neuralfoil: {NF} not found)")
-    return d, models
+    # Read the table as a ladder: each rung knows more than the one above it.
+    ladder = ["floor", "linear", "gbm", "mlp_v0", "mlp_tuned", "mlp_tuned_clamp",
+              "avg", "neuralfoil"]
+    return d, [m for m in ladder if m in models]
 
 
 def label(m: str, models: list[str]) -> str:
