@@ -68,6 +68,13 @@ MLP_PARAMS = dict(
     patience=30,          # Session C
 )
 
+# The sweep's winner (sweep_mlp.py, 30 runs, fold-0 validation, Fri 25 Sep).
+# Depth 5 beat depth 3 by 8.7-10% on three-seed means, every depth-5 seed below
+# every depth-3 seed; width 1024 over 2048 on cost (2.2%, inside the noise band);
+# weight decay barely matters (0 to 0.1 within ~3%); a plateau schedule gained
+# nothing. MLP_PARAMS above stays v0 -- what "mlp" has meant in every result.
+MLP_TUNED = dict(MLP_PARAMS, hidden=[1024] * 5, weight_decay=1e-2)
+
 # What early stopping watches, decided Wed 23 Sep, on principle and before any
 # result under it existed. Under val MSE one validation airfoil (b707b, an
 # ill-conditioned CST fit at 128 sigma) carried 43% of the criterion and in
@@ -321,7 +328,9 @@ def train_early_stopping(model: nn.Module,
                          X_val: torch.Tensor, y_val: torch.Tensor,
                          *, lr: float, weight_decay: float, batch_size: int,
                          max_epochs: int, patience: int,
-                         log_every: int = 10) -> pd.DataFrame:
+                         plateau_patience: int | None = None,
+                         log_every: int = 10)  -> pd.DataFrame:
+
     """Train until validation loss stops improving, leave the model holding its
     BEST weights, and return one row per epoch run.
 
@@ -395,6 +404,9 @@ def train_early_stopping(model: nn.Module,
     """
     #build the AdamW optimizer model
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
+    sched = (torch.optim.lr_scheduler.ReduceLROnPlateau(opt, mode="min", factor=0.5,
+                                                        patience=plateau_patience)
+             if plateau_patience else None)
     #defines the loss function as mean squared error
     loss_fn = nn.MSELoss()
     n_tr = len(X_tr)
@@ -424,6 +436,8 @@ def train_early_stopping(model: nn.Module,
             total += loss.item() * len(idx)
         #evaluation on the validation set, compute the validation loss and per-target MSE
         m = evaluate(model, X_val, y_val)
+        if sched is not None:
+            sched.step(m[STOP_METRIC])
         #best so far? strict <, the same definition the checker uses
         improved = m[STOP_METRIC] < best_val_loss
         if improved:
@@ -435,9 +449,12 @@ def train_early_stopping(model: nn.Module,
 
         #one row per epoch log
         row = {"epoch": epoch, "train_loss": total / n_tr, **m,
-               "seconds": time.perf_counter() - t0, "best": improved}
+               "seconds": time.perf_counter() - t0, "best": improved,               
+               "seconds": time.perf_counter() - t0, "best": improved,
+               "lr": opt.param_groups[0]["lr"]}
         # per_target_mse is an array, ZIP with targets so they correspond to a name
         history.append(row)
+        
         if log_every and epoch % log_every == 0:
             print(f"    epoch {epoch:>4}  train {row['train_loss']:.6f}  "
                   f"val {m[STOP_METRIC]:.6f}{'  *' if improved else ''}")
@@ -473,14 +490,15 @@ def _check_history(history: pd.DataFrame, patience: int, max_epochs: int) -> int
     return best_epoch
 
 def fit_predict_mlp(train: pd.DataFrame, val: pd.DataFrame, test: pd.DataFrame,
-                    seed: int = SEED) -> tuple[dict[str, np.ndarray], pd.DataFrame]:
+                    seed: int = SEED, params: dict | None = None,
+                    clamp: bool = False) -> tuple[dict[str, np.ndarray], pd.DataFrame]:
     """Fit an MLP on the training data and predict on the test data.
 
     Returns:
         preds:   {target: 1-D array}, ORIGINAL units, in test's row order
         history: the trainer's per-epoch DataFrame (the harness stamps the fold)
     """
-    p = MLP_PARAMS
+    p = MLP_PARAMS if params is None else params
 
     sc = Standardizer().fit(train)          # train, and no other frame
     X_tr, y_tr = to_tensor(sc.transform_features(train)), to_tensor(sc.transform_targets(train))
@@ -505,6 +523,10 @@ def fit_predict_mlp(train: pd.DataFrame, val: pd.DataFrame, test: pd.DataFrame,
 
     # z-units -> original units, then one 1-D array per target.
     y_hat = sc.inverse_transform_targets(predict(model, X_test))
+    if clamp:
+        # The output clamp: each target kept inside its range in THIS fold's
+        # training data -- the physical range the model has evidence for.
+        y_hat = np.clip(y_hat, train[TARGETS].min().to_numpy(), train[TARGETS].max().to_numpy())
     preds = {t: y_hat[:, i] for i, t in enumerate(TARGETS)}
     return preds, history
 

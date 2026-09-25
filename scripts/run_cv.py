@@ -125,14 +125,28 @@ def fit_predict_linear(train: pd.DataFrame, val: pd.DataFrame, test: pd.DataFram
     raise NotImplementedError("fit_predict_linear is yours -- Session F")
 
 def fit_predict_mlp(train, val, test):
-    """Defined in train_mlp.py; imported here so torch loads only when asked for."""
+    """v0 (MLP_PARAMS). Defined in train_mlp.py; imported here so torch loads
+    only when asked for."""
     from train_mlp import fit_predict_mlp as _fit_predict_mlp
     return _fit_predict_mlp(train, val, test)
+
+
+def _mlp_tuned(clamp: bool):
+    """The sweep's winner (MLP_TUNED), raw or with the output clamp. Two names,
+    two output files: the clamp's effect on the final model is then a paired
+    comparison of identical networks (the torch path is bit-reproducible)."""
+    def fit_predict(train, val, test):
+        from train_mlp import MLP_TUNED, fit_predict_mlp as _fit_predict_mlp
+        return _fit_predict_mlp(train, val, test, params=MLP_TUNED, clamp=clamp)
+    return fit_predict
+
 
 MODELS = {
     "gbm": fit_predict_gbm,
     "linear": fit_predict_linear,
-    "mlp": fit_predict_mlp
+    "mlp": fit_predict_mlp,                       # v0 -- never redefined
+    "mlp_tuned": _mlp_tuned(clamp=False),
+    "mlp_tuned_clamp": _mlp_tuned(clamp=True),
 }
 
 
