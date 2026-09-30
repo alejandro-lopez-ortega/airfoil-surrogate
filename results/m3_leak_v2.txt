@@ -1,0 +1,44 @@
+1609 airfoils with rows in data v2 (expect 1609: 1625 in the manifest, minus 16 that converged nowhere)
+
+Known twins from the notes (shape distance, fraction of chord):
+  s9104        s9104BTE     0.0281   same fold, so no leak
+  goe802a      goe802b      0.0091   folds 0 and 2, so a possible leak
+
+The 20 closest pairs in different folds:
+ airfoil closest in another fold  distance
+fx711530                fx71l150    0.0000
+  goe801                  goe802    0.0000
+  nacam3                      m3    0.0000
+  goe523                  goe525    0.0000
+ rae69ck                 rae2822    0.0000
+hq2590sm                  hq259b    0.0000
+rg12a189                   rg12a    0.0000
+sc1095r8                sc1094r8    0.0000
+a63a108c                  ames02    0.0000
+ n642415              naca642415    0.0000
+    r140                  r140sm    0.0003
+ sc20714            nasasc2-0714    0.0005
+fx77w258                fx77w270    0.0005
+  usa35a                   usa35    0.0009
+  goe795                goe795sm    0.0009
+   giiil                   giiik    0.0010
+   j5012                      m3    0.0012
+fx711525                fx711530    0.0013
+    e387                    e174    0.0013
+  sd8020                naca0010    0.0014
+
+Airfoils with a twin in another fold:
+  within 0.001 chord:   32 of 1609 (2.0%)
+  within 0.002 chord:   81 of 1609 (5.0%)
+  within 0.005 chord:  417 of 1609 (25.9%)
+  for scale: the typical airfoil's closest match in another fold is 0.0070 away; 5% are closer than 0.0020
+
+cl MAE on held-out rows: all airfoils, and without those that have a twin in another fold
+                       model file  all airfoils  without <0.001  without <0.002  without <0.005  twins <0.002 only
+         m3_oof_linear_v2.parquet        0.0851          0.0849          0.0854          0.0903             0.0802
+m3_oof_mlp_tuned_clamp_v2.parquet        0.0337          0.0336          0.0340          0.0378             0.0275
+      m3_oof_mlp_tuned_v2.parquet        0.0337          0.0336          0.0340          0.0378             0.0275
+            m3_oof_mlp_v2.parquet        0.0400          0.0401          0.0405          0.0450             0.0296
+                m3_oof_v2.parquet        0.0606          0.0610          0.0618          0.0688             0.0365
+
+For the write-up: 81 of 1609 airfoils have a twin in another fold whose surfaces are within 0.002 chord everywhere. Leaving them out moves the shipped model's cl MAE from 0.0337 to 0.0340 (+0.0003, inside the 0.003 noise bar).
