@@ -11,8 +11,8 @@ due 2026-10-04. Every decision and finding is recorded, dated, in
 
 | milestone | what | state |
 |---|---|---|
-| M0 | environment, GPU, XFOIL driver | done |
-| M1 | UIUC geometry audit | done |
+| M0 | environment: WSL2, GPU, XFOIL built from source, NeuralFoil | done |
+| M1 | XFOIL driver: 20 airfoils → CSV, survives non-convergence and hangs; UIUC geometry audit | done — tag `m1` |
 | M2 | the polar dataset | done — [data card v1](docs/DATA_CARD.md) |
 | M3 | surrogate models, benchmarked | week 2 of 3 — [results](results/m3_models_v2.md), [data card v2](docs/DATA_CARD_v2.md) |
 | M4 | reproducibility: a clean clone reproduces M3's metrics | planned |
@@ -73,7 +73,9 @@ file name carries it.
 ```bash
 uv run scripts/audit_uiuc.py                    # geometry measurements, every UIUC file
 uv run scripts/build_manifest.py                # v1 manifest: configs/airfoils_m2.txt
-uv run scripts/run_batch.py ...                 # XFOIL sweeps -- exact invocation: ⟨see NOTES.md, M2⟩
+uv run scripts/run_batch.py --airfoils configs/airfoils_m2.txt \
+    --re 1e5 3e5 1e6 3e6 1e7 --workers 20 \
+    --out data/processed/m2_polars_v1.csv      # XFOIL sweeps, ~15 min on 20 threads
 uv run scripts/qc_polars.py --rows data/processed/m2_polars_v1.csv \
     --out data/processed/qc_m2_polars_v1.csv    # per-sweep quality measurements
 ```
@@ -117,9 +119,11 @@ docs/        data cards
 results/     reports, out-of-fold predictions (one file per model per version), figures
 scripts/     the pipeline, one script per step
 NOTES.md     the lab notebook
+notebooks/   weekly checklists; the manual XFOIL keystroke record
+src/         airfoil_surrogate: the UIUC file reader and the XFOIL driver
 ```
 
-⟨package location⟩ holds the reusable code: the UIUC file reader and the XFOIL driver.
+src/airfoil_surrogate holds the reusable code: the UIUC file reader and the XFOIL driver.
 
 ## Environment
 

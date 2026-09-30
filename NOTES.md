@@ -1476,7 +1476,7 @@ Per v1's own §9: a manifest change means a new version with its own card, v1 fr
 
 v2 numbers: 333,125 rows, 295,326 converged (88.65%); hangs 343 of 8,125; 267 airfoils hang at least once; retry 8,035 of 14,912. The three removed airfoils converged on 327 of their 615 rows (53%) — XFOIL struggled too.
 
-v1 card erratum under the title: [ ] added [ ] decided against.
+v1 card erratum: [x] added (moved under the title in week 3).
 
 ### Dataset v2
 
@@ -1603,7 +1603,7 @@ MLP_TUNED = dict(MLP_PARAMS, hidden=[1024] * 5, weight_decay=1e-2)   # ~4.2M par
 
 The two tuned runs train identical networks (bit-reproducible), so the clamp's test effect is a paired measurement, reported after the decision.
 
-**Shipped model:** [ ] mlp_tuned_clamp [ ] mlp_tuned
+**Shipped model:** [x] mlp_tuned (raw, no clamp; decision at the end of this entry)
 
 ### The table — compare_models.py, identical rows, data v2
 
@@ -1675,3 +1675,17 @@ floor    linear         gbm           mlp_tuned     neuralfoil
 Committed with the results: `results/figs/cst_overlay_fx62k153.png`.
 
 **Shipped: `mlp_tuned` (raw), no clamp.** The clamp stays available as a caller-side guard; as a default it would hide failures a confidence signal should flag. Confidence signal: open, revisit after this week. Candidates: input distance, an out-of-range flag, seed-ensemble spread, a convergence head.
+
+## 2026-09-29 — Near-duplicate leak measured (scripts/leak_check.py, results/m3_leak_v2.txt)
+
+- 81 of 1609 airfoils have a twin in another fold whose surfaces are within 0.002 chord
+  everywhere. Leaving them out moves the shipped model's cl MAE from 0.0337 to 0.0340
+  (+0.0003, inside the 0.003 noise bar). **The duplicate leak is negligible.**
+- The closest pairs are one section under two names: nacam3/m3, n642415/naca642415,
+  sc20714/nasasc2-0714, r140/r140sm. Some are identical shapes under different
+  designations (goe523/goe525, sc1094r8/sc1095r8): a data-card line after M3.
+  s9104/s9104BTE share a fold, so they never leaked.
+- Close relatives are a separate effect: 417 airfoils (26%) have one within 0.005 chord
+  in another fold. Without them, cl MAE is 0.0378. Not a leak, since these are different
+  sections, but a limit on the headline: it holds for shapes like the corpus, and a shape
+  with no close relative in training runs about 12% worse. First evidence for input
