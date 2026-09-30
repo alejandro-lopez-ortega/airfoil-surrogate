@@ -1688,4 +1688,16 @@ Committed with the results: `results/figs/cst_overlay_fx62k153.png`.
 - Close relatives are a separate effect: 417 airfoils (26%) have one within 0.005 chord
   in another fold. Without them, cl MAE is 0.0378. Not a leak, since these are different
   sections, but a limit on the headline: it holds for shapes like the corpus, and a shape
-  with no close relative in training runs about 12% worse. First evidence for input
+  with no close relative in training runs about 12% worse. More evidence for input distance as a confidence signal.
+
+## 2026-09-30 — α frame checked on stcyr234 (scripts/frame_check.py, results/m3_frame_check_v2.txt)
+
+- NeuralFoil's cl polar lines up with XFOIL's only after sliding it 2.65–3.45° along α,
+  at every Re (mean 3.0°). The slide cuts their mismatch from 0.19–0.42 to 0.014–0.038.
+  **The frame mismatch is real**: about 80% of the 3.67° rotation; the other ~0.6° is
+  this airfoil's NeuralFoil-vs-XFOIL difference.
+- Direction: XFOIL reaches each cl about 3° earlier. As drawn, the section is pitched
+  nose-up, so XFOIL saw more incidence than the nominal α.
+- M4 fix: model α = file α + the chord line's nose-up pitch (norm_rotation_deg, sign
+  checked). Sign test: stcyr234's corrected α is the file's α plus 3.67°, not minus.
+- Write-up §3.5 and week-1 correction 4 updated.

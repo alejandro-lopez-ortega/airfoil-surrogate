@@ -1,0 +1,18 @@
+stcyr234: the two frames differ by 3.67 deg.
+slide    = how far NeuralFoil's cl polar must move along alpha to line up with XFOIL's
+mismatch = mean |cl difference| over the matched points
+
+      Re  XFOIL points  best slide  mismatch there  mismatch at 0
+   1e+05            38      -2.65°          0.0343         0.4175
+   3e+05            41      -3.45°          0.0144         0.2427
+   1e+06            40      -3.30°          0.0346         0.1894
+   3e+06            38      -2.75°          0.0375         0.2155
+   1e+07            41      -3.05°          0.0203         0.2626
+
+Reading it:
+  best slide near +3.67 or -3.67 at most Re: the frame difference
+      is real and shows in the numbers. One line in the write-up's limitations,
+      with this airfoil as the measured case.
+  best slide near 0: it doesn't show; the rotation stays a stated caveat only.
+  'mismatch there' should be small, a few hundredths. If it is large,
+      NeuralFoil and XFOIL disagree on the polar's shape and the slide means little.

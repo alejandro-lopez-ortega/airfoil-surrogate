@@ -4,6 +4,38 @@
 **Status:** week-1 objectives complete. MLP (week 2) not started.
 **Artifacts:** `results/m3_gbm_v1.md` (`7a24491`), `results/m3_neuralfoil_ref_v1.md` (`4cfd396`), `results/m3_oof_v1.parquet`, `configs/m3_folds_v1.csv`
 
+> **Corrections, 2026-09-29 (M3 week 3).** The text below stands as written in
+> week 1. Where it conflicts with these notes, the notes win. The full M3
+> results are in `results/m3_summary.md`.
+>
+> 1. **§4.2, "real signal that CST-18 + α + Re does not determine": overstated.**
+>    With the same 20 inputs, the tuned MLP halves the GBM's cl error on
+>    oscillating polars (0.1076 → 0.0574, identical rows of data v2), and the
+>    GBM, the MLP and NeuralFoil fail on different rows (signed cl-error
+>    correlations between these model classes 0.39–0.49). Most of the GBM's
+>    error was the model, not the inputs. What does hold for every model: error
+>    is highest at Re = 1e5 and on oscillating polars. (`results/m3_models_v2.md`)
+> 2. **§4.4, "the near-duplicate pair … flagged as a residual fold leak": it
+>    never leaked.** `s9104` and `s9104BTE` are in the same fold, and their
+>    shapes are 0.028 chord apart: related sections, not copies.
+>    (`results/m3_leak_v2.txt`)
+> 3. **§6.1, "11 of 20 have their worst error at Re=1e5": withdrawn.** The count
+>    used each airfoil's single worst row, so one post-stall point could decide
+>    it. The per-Re table in §3.3 makes the same point without that weakness.
+> 4. **§6.1, "Measured impact is second-order": true for the GBM, not for the
+>    shipped model.** Five airfoils whose frames differ by more than 2° are among
+>    the tuned MLP's 20 worst: `stcyr234`, `eiffel385`, `sc21006`, `rhodesg36`,
+>    `n24`, at cl MAE 0.19–0.25: 58–97% of the lift offset their rotation would
+>    produce at 0.11/deg, consistent with the mismatch being most of their
+>    error. As the model improved, it became a larger share of what remains.
+>    (`results/m3_mlp_tuned_v2.md`) The decisive check in §6.1 was run on
+>    30 Sep (`scripts/frame_check.py`, `results/m3_frame_check_v2.txt`):
+>    NeuralFoil's polar for `stcyr234` lines up with XFOIL's only after sliding
+>    it 2.65–3.45° along α, at every Re, so the mismatch is real.
+> 5. **§6.3: measured, and negligible.** 81 of 1,609 airfoils have a twin within
+>    0.002 chord in another fold; leaving them out moves the tuned MLP's cl MAE
+>    from 0.0337 to 0.0340. (`results/m3_leak_v2.txt`)
+
 ---
 
 ## 1. Summary
