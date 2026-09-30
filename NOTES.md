@@ -1701,3 +1701,15 @@ Committed with the results: `results/figs/cst_overlay_fx62k153.png`.
 - M4 fix: model α = file α + the chord line's nose-up pitch (norm_rotation_deg, sign
   checked). Sign test: stcyr234's corrected α is the file's α plus 3.67°, not minus.
 - Write-up §3.5 and week-1 correction 4 updated.
+
+## 2026-09-30 — M3 signed off, tag m3
+
+- Shipped: mlp_tuned (1024 x 5, raw, no clamp). 5-fold airfoil-grouped OOF on data v2:
+  cl 0.034, cd 0.00191, cm 0.0045. NeuralFoil large: 0.033, 0.00190, 0.0049.
+- Write-up: results/m3_summary.md. Week-1 summary corrected in place (dated block).
+- Near-duplicate leak: negligible. 81 of 1609 airfoils have a twin within 0.002 chord in
+  another fold; leaving them out moves cl MAE 0.0337 -> 0.0340 (results/m3_leak_v2.txt).
+- α frame: mismatch confirmed on stcyr234, ~3° (results/m3_frame_check_v2.txt). Fix in M4.
+- Handed on, not started: confidence signal; α-frame fix; seed ensemble; residual learning
+  on the linear baseline; points-as-features; regularised CST refit; depth > 5;
+  joint vs independent heads; data card v2 additions. Full list: write-up §6.

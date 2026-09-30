@@ -5,22 +5,20 @@ number and an angle of attack, it predicts the lift, drag and pitching-moment
 coefficients XFOIL would compute, in a fraction of the time. It is trained on a
 purpose-built dataset of XFOIL polars over the UIUC Airfoil Coordinate Database.
 
-**Status:** M3 (surrogate models) in progress: week 2 of 3 complete, `m3` tag
-due 2026-10-04. Every decision and finding is recorded, dated, in
-[`NOTES.md`](NOTES.md).
+**Status:** M3 complete, tag `m3` (2026-09-30). Every decision and finding is recorded, dated, in [`NOTES.md`](NOTES.md).
 
 | milestone | what | state |
 |---|---|---|
 | M0 | environment: WSL2, GPU, XFOIL built from source, NeuralFoil | done |
 | M1 | XFOIL driver: 20 airfoils → CSV, survives non-convergence and hangs; UIUC geometry audit | done — tag `m1` |
 | M2 | the polar dataset | done — [data card v1](docs/DATA_CARD.md) |
-| M3 | surrogate models, benchmarked | week 2 of 3 — [results](results/m3_models_v2.md), [data card v2](docs/DATA_CARD_v2.md) |
+| M3 | surrogate models, benchmarked | done — tag `m3`: [write-up](results/m3_summary.md), [results](results/m3_models_v2.md), [data card v2](docs/DATA_CARD_v2.md) |
 | M4 | reproducibility: a clean clone reproduces M3's metrics | planned |
 | M5 | serving the surrogate | planned |
 
 ---
 
-## Results so far (M3, data v2)
+## Results (M3, data v2)
 
 Five-fold cross-validation **grouped by airfoil**: every airfoil is scored by a
 model that never saw it. All models on identical rows. Mean absolute error; cd
@@ -43,9 +41,11 @@ splits by Reynolds number: [`results/m3_models_v2.md`](results/m3_models_v2.md).
 - NeuralFoil was trained on XFOIL output that very likely includes these same
   sections, so it is a reference point, not a fair competitor.
 - **Known failure modes, open work:** flexible models extrapolate badly on rare
-  shapes (`fx62k153`) and in rare flow regimes (`goe531` at Re 1×10⁵). The shipped
-  model has no output clamp; a confidence signal to flag such cases is the next
-  question (see `NOTES.md`, 25 Sep).
+    shapes (`fx62k153`) and in rare flow regimes (`goe531` at Re 1×10⁵), and a few
+    rotated sections carry a ~3° α-frame mismatch between the shape inputs and the
+    labels (`stcyr234`), to be fixed in M4. The shipped model has no output clamp;
+    a confidence signal is the next question. Details: the
+    [M3 write-up](results/m3_summary.md), §3.4–3.5.
 
 ## Data
 
