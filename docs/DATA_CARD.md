@@ -362,3 +362,9 @@ predicts where XFOIL fails is more useful than one trained only on successes.
 **Polar** — the set of coefficients over a range of α at fixed Re.
 **`e^N` method** — XFOIL's transition prediction model.
 **Selig format** — airfoil coordinates ordered from the trailing edge, over the upper surface to the leading edge, back along the lower surface.
+
+> **Erratum, 2026-09-24** (the data is unchanged). `b707b`, `b707c` and `e49` have
+> coordinate files with long stretches of chord and no points; their polars describe
+> XFOIL's spline across the gap, not the sections. The §7.3–7.4 figures do not
+> reproduce from this dataset's own QC file (§6 and §8's 0.148 do). Both points are
+> resolved in `DATA_CARD_v2.md`, which supersedes this card for modelling.
