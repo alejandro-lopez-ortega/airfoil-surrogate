@@ -1713,3 +1713,69 @@ Committed with the results: `results/figs/cst_overlay_fx62k153.png`.
 - Handed on, not started: confidence signal; α-frame fix; seed ensemble; residual learning
   on the linear baseline; points-as-features; regularised CST refit; depth > 5;
   joint vs independent heads; data card v2 additions. Full list: write-up §6.
+
+## 2026-10-06 — M4 week 1: Kästner ch. 24, versioning and reproducibility
+
+Course week 1 done, both graded quizzes passed. Chapter 24 read; three questions answered against this repo.
+
+### Where each version is recorded today
+
+| | Recorded | Not recorded | Fixed by |
+|---|---|---|---|
+| Code | git commit of the whole repo | which commit produced a result; uncommitted edits | wk 2: tracked runs |
+| Data | the airfoil list (manifests, fold file in `configs/`); a label (`DATA_VERSION`, `_v2` in names) | the contents: no hash | Sat 10 Oct: DVC |
+| Weights | nowhere: `fit_predict_mlp` discards the network and its `Standardizer` | everything | wk 2: save model + scaler per run |
+| Environment | `uv.lock`, every Python package exactly | NVIDIA driver, GPU, XFOIL 6.99 binary, WSL/Ubuntu: prose only | wk 2: log with each run |
+
+- Scripts import each other, so a result's code version is the repo commit at run time, not each script's last commit. `git_hash()` reads HEAD and misses uncommitted edits.
+- A manifest lists the airfoils; it isn't the data. A rerun written to the same `m2_polars_v1.csv` would leave no trace.
+- `MLP_PARAMS` / `MLP_TUNED` are hyperparameters, the recipe. The weights are the ~4.2M trained numbers plus the scaler's means and stds. Bit-reproducibility means I can regenerate them on this machine, but that's reproducibility, not a record, and M5 needs a file to serve.
+
+### Which commit trained `mlp_tuned`
+
+**Not recorded anywhere.** `eb553d2` in `m3_mlp_tuned_v2.md` is the commit `analyze_cv.py` ran at; Monday's rerun stamped `116b886` over the same predictions. The predictions file carries no commit, and `run_cv.py` printed it to a console nobody saved. git log can narrow it down but not pin it:
+
+```bash
+git log --oneline -S "MLP_TUNED" -- scripts/train_mlp.py | tail -1         # first commit defining it
+git log --oneline --diff-filter=A -- results/m3_oof_mlp_tuned_v2.parquet   # commit adding the predictions
+git diff --stat <first> <added> -- scripts/train_mlp.py scripts/train_gbm.py scripts/cv_harness.py scripts/run_cv.py scripts/versions.py
+```
+
+Range: one commit, `ba961b0` (25 Sep, "sweep (30/30) -> MLP_TUNED ... comparison table"), which defined `MLP_TUNED` and added the predictions together. So the model was trained from uncommitted code that became `ba961b0`; whether anything changed between the run and the commit is not recorded. The hash `run_cv.py` printed at training time would have named an earlier commit with no `MLP_TUNED` in it: a commit hash without a dirty flag can point at code that cannot produce the result.
+
+Saturday's gate settles it for the MLP: if fold 0 retrains to zeros at today's commit, today's commit reproduces it. Not for LightGBM: its reruns aren't exact, so the record of where a result came from is all there is. → Every run logs commit, dirty flag, parameters and data hash (wk 2).
+
+### Reproduction gates
+
+Two questions, two thresholds:
+- **Is model B better?** The 0.003 cl bar, set by fold and seed variation. For comparisons only.
+- **Is this the same pipeline?** The run-to-run variation of identical code, data and seed:
+
+| | This machine | Another machine (CI runner, other GPU) |
+|---|---|---|
+| MLP | exact: max per-row \|Δ\| = 0 | expect not bit-exact; measure a tolerance there once |
+| LightGBM | tree counts exact; MAE within 1e-6 (M3 wk 2) | re-measure there |
+
+- 0.003 is far too loose for this: tuning gained 0.0063 on cl, so a 0.003 gate would pass a silent regression half that size.
+- Compare predictions row by row, not just MAE; an average can match while individual rows move.
+- Open: LightGBM's per-row max |Δ| has never been measured, only its MAE and tree counts. Measure it once.
+## 2026-10-08 — M4: data under DVC; the clean-clone gate passed
+
+- Branch `m4-dvc`: `dvc init`; `dvc add data/raw data/processed`. `data/processed.dvc`
+  records 34 files and 58,201,454 bytes, the same file count as on 6 Oct. Remote
+  `localstore` is `~/dvc-store/airfoil-surrogate`, a folder on this machine; `dvc push`,
+  and `dvc status -c` reports cache and remote in sync.
+- Gate, in a fresh clone of `m4-dvc` from GitHub: `uv sync`, `dvc pull`, `dvc status` up
+  to date. The clone had no `data/` before the pull.
+  - `build_dataset.py --check`: data v2, 295,326 rows, 1,609 airfoils.
+  - The dataset rebuilt from the pulled inputs is identical to the pulled
+    `m3_dataset_v2.parquet` (`assert_frame_equal`).
+  - Retrained and compared row by row with the committed predictions: linear, five folds;
+    `mlp_tuned`, fold 0. Largest |Δ| = 0.0 on cl, log10_cd and cm for both.
+- So on this machine a clean clone plus `dvc pull` rebuilds the M3 dataset and retrains two
+  models bit for bit. It also settles the 6 Oct provenance question in practice: `mlp_tuned`
+  was trained from uncommitted code before `ba961b0`, and today's committed code reproduces
+  its fold 0 exactly.
+- Not covered: the GBM (its gate: tree counts exact, MAE within 1e-6); `mlp_tuned` folds 1–4;
+  any other machine, because the remote is local.
+- Merged `m4-dvc` into `main`.

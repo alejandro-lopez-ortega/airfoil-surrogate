@@ -13,7 +13,7 @@ purpose-built dataset of XFOIL polars over the UIUC Airfoil Coordinate Database.
 | M1 | XFOIL driver: 20 airfoils → CSV, survives non-convergence and hangs; UIUC geometry audit | done — tag `m1` |
 | M2 | the polar dataset | done — [data card v1](docs/DATA_CARD.md) |
 | M3 | surrogate models, benchmarked | done — tag `m3`: [write-up](results/m3_summary.md), [results](results/m3_models_v2.md), [data card v2](docs/DATA_CARD_v2.md) |
-| M4 | reproducibility: a clean clone reproduces M3's metrics | planned |
+| M4 | reproducibility: a clean clone reproduces M3's metrics | in progress — data under DVC; clean clone checked 8 Oct |
 | M5 | serving the surrogate | planned |
 
 ---
@@ -43,7 +43,7 @@ splits by Reynolds number: [`results/m3_models_v2.md`](results/m3_models_v2.md).
 - **Known failure modes, open work:** flexible models extrapolate badly on rare
     shapes (`fx62k153`) and in rare flow regimes (`goe531` at Re 1×10⁵), and a few
     rotated sections carry a ~3° α-frame mismatch between the shape inputs and the
-    labels (`stcyr234`), to be fixed in M4. The shipped model has no output clamp;
+    labels (`stcyr234`), to be fixed after M4. The shipped model has no output clamp;
     a confidence signal is the next question. Details: the
     [M3 write-up](results/m3_summary.md), §3.4–3.5.
 
@@ -59,14 +59,36 @@ every row. Its data card is the reference:
 - [`docs/DATA_CARD.md`](docs/DATA_CARD.md) — v1, frozen, as produced in M2.
 
 The raw UIUC coordinates (`data/raw/`) and all processed data (`data/processed/`)
-are gitignored and regenerable. The anchors every result depends on are
-tracked: the manifests and the fold file in `configs/`, and the results.
+are versioned with [DVC](https://dvc.org). Git tracks one small pointer file per
+folder, `data/raw.dvc` and `data/processed.dvc`, holding a hash of the folder's
+contents, and `dvc pull` fetches the files that match it. The DVC remote is a
+folder on the development machine for now, so `dvc pull` works only there; a
+public remote is planned. The other anchors every result depends on are in git:
+the manifests and the fold file in `configs/`, and the results.
 
 ## Reproducing
 
 Everything runs through [uv](https://docs.astral.sh/uv/). The dataset version
 lives in one place, `scripts/versions.py` (`DATA_VERSION`), and every result
 file name carries it.
+
+**From a clean clone** (the data comes from DVC; no XFOIL needed)
+
+```bash
+git clone https://github.com/alejandro-lopez-ortega/airfoil-surrogate.git
+cd airfoil-surrogate
+uv sync
+dvc pull                                        # data/raw and data/processed
+uv run scripts/build_dataset.py --check         # data v2: 295,326 rows  1609 airfoils ...
+uv run scripts/build_dataset.py --out /tmp/ds_v2.parquet
+uv run scripts/run_cv.py --model linear --out /tmp/linear.parquet
+uv run scripts/run_cv.py --model mlp_tuned --folds 0 --out /tmp/tuned0.parquet
+```
+
+`--out` leaves the pulled dataset and the committed predictions untouched. Checked
+8 Oct 2026 on the development machine: the rebuilt dataset is identical to the
+pulled one, and the linear model (five folds) and the tuned MLP (fold 0) retrain to
+their committed predictions exactly, row for row.
 
 **M2 — the polar dataset**
 
@@ -114,7 +136,7 @@ The fold assignment is committed (`configs/m3_folds_v1.csv`), not regenerated:
 
 ```
 configs/     manifests (v1, v2) and the fold file -- tracked anchors
-data/        raw and processed data -- gitignored, regenerable
+data/        raw and processed data -- versioned with DVC; dvc pull fetches them
 docs/        data cards
 results/     reports, out-of-fold predictions (one file per model per version), figures
 scripts/     the pipeline, one script per step
@@ -128,6 +150,7 @@ src/airfoil_surrogate holds the reusable code: the UIUC file reader and the XFOI
 ## Environment
 
 - Python 3.14, managed by uv (`uv sync`)
+- DVC 3.x for the data (uv tool install dvc)
 - XFOIL 6.99 on the path, for M2 only
 - LightGBM for the GBM; PyTorch with CUDA for the MLP (CPU works, slowly);
   AeroSandbox and NeuralFoil for the shape parameters and the reference
