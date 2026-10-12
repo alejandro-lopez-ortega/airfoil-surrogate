@@ -41,7 +41,7 @@ from train_gbm import (
     DATASET, FEATURES, TARGETS, GBM_PARAMS, EARLY_STOPPING_ROUNDS,
     git_hash,
 )
-from versions import versioned
+from versions import DATA_VERSION, versioned
 from train_config import MODELS, PROTOCOL, model_config
 from train_gbm import CST_COLS, compute_floor  # noqa: F401 -- for fit_predict_linear
 from cv_harness import N_FOLDS, run_cv, summarize
@@ -149,11 +149,11 @@ def make_fit_predict(name: str):
     if kind == "linear":
         return fit_predict_linear
     if kind == "mlp":
-        def fit_predict(train, val, test):
+        def fit_predict(train, val, test, save_to=None):
             # imported here so torch loads only when an MLP is asked for
             from train_mlp import fit_predict_mlp
             return fit_predict_mlp(train, val, test, seed=PROTOCOL["seed"],
-                                   params=cfg["params"], clamp=cfg["clamp"])
+                                   params=cfg["params"], clamp=cfg["clamp"], save_to=save_to)
         return fit_predict
     raise ValueError(f"[models.{name}]: kind {kind!r}; expected gbm, linear or mlp")
 
@@ -174,6 +174,8 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=None,
                     help="OOF parquet; default depends on --model")
     ap.add_argument("--diag-out", type=Path, default=None)
+    ap.add_argument("--save-models", action="store_true",
+                    help="keep each fold's fitted model in models/<model>_<v>/ (MLPs only)")
     args = ap.parse_args()
 
     if args.folds is not None and sorted(args.folds) == list(range(N_FOLDS)):
@@ -190,7 +192,15 @@ def main() -> None:
     print(f"{args.model}   {len(df):,} rows  {df['airfoil'].nunique()} airfoils  "
           f"commit {git_hash()}\n")
 
-    oof, diag = run_cv(df, make_fit_predict(args.model), args.folds)
+    model_dir = None
+    if args.save_models:
+        if model_config(args.model)["kind"] != "mlp":
+            ap.error("--save-models: only the MLPs know how to save themselves so far")
+        model_dir = Path("models") / f"{args.model}_{DATA_VERSION}"
+
+    oof, diag = run_cv(df, make_fit_predict(args.model), args.folds, model_dir)
+    if model_dir is not None:
+        print(f"saved {len(list(model_dir.glob('fold*.pt')))} model file(s) in {model_dir}/")
 
     out.parent.mkdir(parents=True, exist_ok=True)
     oof.to_parquet(out, index=False)

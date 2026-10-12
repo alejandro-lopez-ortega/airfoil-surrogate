@@ -36,6 +36,7 @@ package.
 from __future__ import annotations
 
 import time
+from pathlib import Path
 from typing import Callable, Optional
 
 import numpy as np
@@ -84,8 +85,8 @@ def _check_preds(preds: Preds, n_test: int, fold: int) -> None:
         )
 
 
-def run_fold(df: pd.DataFrame, fold: int,
-             fit_predict: FitPredict) -> tuple[pd.DataFrame, Optional[pd.DataFrame]]:
+def run_fold(df: pd.DataFrame, fold: int, fit_predict: FitPredict,
+             model_dir: Optional[Path] = None) -> tuple[pd.DataFrame, Optional[pd.DataFrame]]:
     """Train on the other four folds, predict this one. Returns (oof, diag)."""
     test = df[df["fold"] == fold]
     trainval = df[df["fold"] != fold]
@@ -101,7 +102,11 @@ def run_fold(df: pd.DataFrame, fold: int,
     # `train` only, identically for everyone.
     floor_preds = compute_floor(train, test)
 
-    preds, diag = fit_predict(train, val, test)
+    if model_dir is None:
+        preds, diag = fit_predict(train, val, test)
+    else:
+        # the model saves itself; only the file name tells it which fold this is
+        preds, diag = fit_predict(train, val, test, save_to=Path(model_dir) / f"fold{fold}")
     _check_preds(preds, len(test), fold)
 
     for target in TARGETS:
@@ -119,7 +124,8 @@ def run_fold(df: pd.DataFrame, fold: int,
 
 
 def run_cv(df: pd.DataFrame, fit_predict: FitPredict,
-           folds: Optional[list[int]] = None) -> tuple[pd.DataFrame, Optional[pd.DataFrame]]:
+           folds: Optional[list[int]] = None,
+           model_dir: Optional[Path] = None) -> tuple[pd.DataFrame, Optional[pd.DataFrame]]:
     """All requested folds, stitched. Asserts completeness when all five ran."""
     folds = list(range(N_FOLDS)) if folds is None else sorted(folds)
     oofs, diags = [], []
@@ -127,7 +133,7 @@ def run_cv(df: pd.DataFrame, fit_predict: FitPredict,
 
     for fold in folds:
         print(f"fold {fold}  ({time.perf_counter() - t0:.0f}s elapsed)")
-        oof, diag = run_fold(df, fold, fit_predict)
+        oof, diag = run_fold(df, fold, fit_predict, model_dir)
         oofs.append(oof)
         if diag is not None:
             diags.append(diag)
