@@ -53,27 +53,21 @@ from tail_diagnostics import tail_diagnostics
 
 
 from versions import FIGS, versioned  # noqa: E402
+from train_config import PROTOCOL, model_config  # noqa: E402
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # v0, frozen in week-2 decision 3. Boring on purpose: everything interesting is
 # a Friday experiment measured against this. Session C is the first user; today
 # only `hidden` is touched.
-MLP_PARAMS = dict(
-    hidden=[256, 256, 256],
-    lr=1e-3,
-    weight_decay=1e-4,
-    batch_size=1024,
-    max_epochs=500,
-    patience=30,          # Session C
-)
+MLP_PARAMS = model_config("mlp")["params"]
 
 # The sweep's winner (sweep_mlp.py, 30 runs, fold-0 validation, Fri 25 Sep).
 # Depth 5 beat depth 3 by 8.7-10% on three-seed means, every depth-5 seed below
 # every depth-3 seed; width 1024 over 2048 on cost (2.2%, inside the noise band);
 # weight decay barely matters (0 to 0.1 within ~3%); a plateau schedule gained
 # nothing. MLP_PARAMS above stays v0 -- what "mlp" has meant in every result.
-MLP_TUNED = dict(MLP_PARAMS, hidden=[1024] * 5, weight_decay=1e-2)
+MLP_TUNED = model_config("mlp_tuned")["params"]
 
 # What early stopping watches, decided Wed 23 Sep, on principle and before any
 # result under it existed. Under val MSE one validation airfoil (b707b, an
@@ -81,7 +75,7 @@ MLP_TUNED = dict(MLP_PARAMS, hidden=[1024] * 5, weight_decay=1e-2)
 # effect chose the epoch. MAE gives every row linear pull instead of quadratic,
 # and it is the metric we report. Stopping only: the TRAINING loss stays MSE
 # (decision 5). Every place that decides or checks "best" reads this constant.
-STOP_METRIC = "val_mae"
+STOP_METRIC = PROTOCOL["stop_metric"]
 
 # The gate's own settings, and the reasons they differ from v0:
 #   weight_decay=0  -- the target is the least-squares optimum EXACTLY, and

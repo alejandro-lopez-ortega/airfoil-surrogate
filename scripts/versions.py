@@ -29,7 +29,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-DATA_VERSION = "v2"
+from train_config import PROTOCOL
+
+DATA_VERSION = PROTOCOL["data_version"]
 
 # Which manifest defines each dataset version. v1 is the list XFOIL actually
 # ran on; v2 is a strict subset of it (build_manifest.py asserts that), so v2

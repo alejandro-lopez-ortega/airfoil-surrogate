@@ -29,6 +29,7 @@ reproduce the committed OOF file exactly.
 from __future__ import annotations
 
 import argparse
+from functools import partial
 from pathlib import Path
 
 import lightgbm as lgb
@@ -41,6 +42,7 @@ from train_gbm import (
     git_hash,
 )
 from versions import versioned
+from train_config import MODELS, PROTOCOL, model_config
 from train_gbm import CST_COLS, compute_floor  # noqa: F401 -- for fit_predict_linear
 from cv_harness import N_FOLDS, run_cv, summarize
 
@@ -48,16 +50,18 @@ from cv_harness import N_FOLDS, run_cv, summarize
 # ----------------------------------------------------------------------------
 # gbm -- week 1's loop body, moved, not changed
 # ----------------------------------------------------------------------------
-def fit_predict_gbm(train: pd.DataFrame, val: pd.DataFrame, test: pd.DataFrame):
+def fit_predict_gbm(train: pd.DataFrame, val: pd.DataFrame, test: pd.DataFrame,
+                    params: dict = GBM_PARAMS,
+                    early_stopping_rounds: int = EARLY_STOPPING_ROUNDS):
     """One LightGBM regressor per target, early-stopped on val."""
     preds, gain_rows = {}, []
     for target in TARGETS:
-        model = lgb.LGBMRegressor(**GBM_PARAMS)
+        model = lgb.LGBMRegressor(**params)
         model.fit(
             train[FEATURES], train[target],
             eval_X=val[FEATURES], eval_y=val[target],
             eval_metric="l2",
-            callbacks=[lgb.early_stopping(EARLY_STOPPING_ROUNDS, verbose=False)],
+            callbacks=[lgb.early_stopping(early_stopping_rounds, verbose=False)],
         )
         preds[target] = model.predict(test[FEATURES])
 
@@ -133,30 +137,25 @@ def fit_predict_linear(train: pd.DataFrame, val: pd.DataFrame, test: pd.DataFram
         preds[target] = floor_test[target] + X_test @ w
     return preds, None
 
-def fit_predict_mlp(train, val, test):
-    """v0 (MLP_PARAMS). Defined in train_mlp.py; imported here so torch loads
-    only when asked for."""
-    from train_mlp import fit_predict_mlp as _fit_predict_mlp
-    return _fit_predict_mlp(train, val, test)
-
-
-def _mlp_tuned(clamp: bool):
-    """The sweep's winner (MLP_TUNED), raw or with the output clamp. Two names,
-    two output files: the clamp's effect on the final model is then a paired
-    comparison of identical networks (the torch path is bit-reproducible)."""
-    def fit_predict(train, val, test):
-        from train_mlp import MLP_TUNED, fit_predict_mlp as _fit_predict_mlp
-        return _fit_predict_mlp(train, val, test, params=MLP_TUNED, clamp=clamp)
-    return fit_predict
-
-
-MODELS = {
-    "gbm": fit_predict_gbm,
-    "linear": fit_predict_linear,
-    "mlp": fit_predict_mlp,                       # v0 -- never redefined
-    "mlp_tuned": _mlp_tuned(clamp=False),
-    "mlp_tuned_clamp": _mlp_tuned(clamp=True),
-}
+def make_fit_predict(name: str):
+    """Turn [models.<name>] of configs/train.toml into the function the harness
+    takes. A new experiment is a new table in that file, not new code here."""
+    cfg = model_config(name)
+    kind = cfg["kind"]
+    if kind == "gbm":
+        return partial(fit_predict_gbm,
+                       params=dict(cfg["params"], random_state=PROTOCOL["seed"]),
+                       early_stopping_rounds=cfg["early_stopping_rounds"])
+    if kind == "linear":
+        return fit_predict_linear
+    if kind == "mlp":
+        def fit_predict(train, val, test):
+            # imported here so torch loads only when an MLP is asked for
+            from train_mlp import fit_predict_mlp
+            return fit_predict_mlp(train, val, test, seed=PROTOCOL["seed"],
+                                   params=cfg["params"], clamp=cfg["clamp"])
+        return fit_predict
+    raise ValueError(f"[models.{name}]: kind {kind!r}; expected gbm, linear or mlp")
 
 
 def default_paths(model: str, folds: list[int] | None) -> tuple[Path, Path]:
@@ -191,7 +190,7 @@ def main() -> None:
     print(f"{args.model}   {len(df):,} rows  {df['airfoil'].nunique()} airfoils  "
           f"commit {git_hash()}\n")
 
-    oof, diag = run_cv(df, MODELS[args.model], args.folds)
+    oof, diag = run_cv(df, make_fit_predict(args.model), args.folds)
 
     out.parent.mkdir(parents=True, exist_ok=True)
     oof.to_parquet(out, index=False)
