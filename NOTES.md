@@ -1779,3 +1779,20 @@ Two questions, two thresholds:
 - Not covered: the GBM (its gate: tree counts exact, MAE within 1e-6); `mlp_tuned` folds 1–4;
   any other machine, because the remote is local.
 - Merged `m4-dvc` into `main`.
+## 2026-10-12 — M4 week 2, Monday: parameters out of the code
+
+Branch `m4-tracking`. Applied the `config` step of `m4w2_apply.py`. No modelling work.
+
+### What moved
+
+- Every training parameter now lives in `configs/train.toml`: a `[protocol]` table
+  (data version, seed, validation fraction, stopping metric) shared by every model,
+  and one `[models.<name>]` table per `--model` name.
+- `scripts/train_config.py` (new) reads the file. TOML rather than YAML: `tomllib`
+  ships with Python, and PyYAML reads `lr: 1e-3` as a string.
+- The old names survive and read from the file: `SEED`, `VAL_FRACTION`, `GBM_PARAMS`,
+  `EARLY_STOPPING_ROUNDS`, `MLP_PARAMS`, `MLP_TUNED`, `STOP_METRIC`, `DATA_VERSION`.
+  Nothing that imports them changed (`sweep_mlp.py`, `compare_models.py`, ...).
+- `run_cv.py`: the three MLP adapters and the `MODELS` dict are replaced by
+  `make_fit_predict(name)`, which builds a model from its table. `--model` choices
+  are the tables in the file.
