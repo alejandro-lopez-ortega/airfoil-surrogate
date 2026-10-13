@@ -1796,3 +1796,54 @@ Branch `m4-tracking`. Applied the `config` step of `m4w2_apply.py`. No modelling
 - `run_cv.py`: the three MLP adapters and the `MODELS` dict are replaced by
   `make_fit_predict(name)`, which builds a model from its table. `--model` choices
   are the tables in the file.
+## 2026-10-12 — M4 week 2, Tuesday's step done Monday: the saved model
+
+Applied the `bundle` step of `m4w2_apply.py`.
+
+### What changed
+
+- `train_mlp.py`: `save_bundle`, `load_bundle`, `predict_bundle`. One file per
+  network holds the weights, the standardiser's four vectors, the feature and
+  target lists, each target's range in the training rows, the data version and
+  the commit.
+- `fit_predict_mlp` takes `save_to` and saves after the best epoch's weights are
+  restored. Without it, nothing changes.
+- `cv_harness.py` passes a `model_dir` through `run_cv` and `run_fold`.
+- `run_cv.py --save-models` writes `models/<model>_<v>/fold<k>.pt`. MLPs only.
+- `scripts/check_bundles.py` (new): loads each saved file, predicts its fold's
+  rows, compares with committed predictions. Nothing is retrained.
+- `/models` is gitignored; DVC takes it on Friday.
+
+### Gates (mlp_tuned, fold 0, 59,407 rows)
+
+- **2a:** with `--save-models`, predictions equal the committed ones, max abs
+  difference 0.0. Training took 49 s.
+- **2b:** `fold0.pt` (16,897,597 bytes) reloaded in a fresh process on the GPU:
+  worst difference 0.0.
+
+### FINDING: GPU-trained, CPU-run differs by ~3e-6
+
+| target | max abs difference, CPU vs GPU |
+|---|---|
+| cl | 2.7e-6 |
+| log10_cd | 2.3e-6 |
+| cm | 3.9e-7 |
+
+- Predictions: mine, below 1e-8 (miss). Claude's, 1e-7 to 1e-5 (hit).
+- A few tens of float32 rounding steps; likely summation order in the 1024-wide
+  layers, compounded over five of them. Unverified.
+- Four orders of magnitude below the model's cl error (0.034).
+- **M5's serving test cannot use equality.** Tolerance: 1e-5 on cl and log10_cd.
+
+### Three traps the bundle is built around
+
+1. Weights without the standardiser are not a model: they map z-scores to z-scores.
+2. `torch.load` refuses numpy arrays by default (`weights_only=True`), so the
+   standardiser's statistics are stored as tensors.
+3. A file saved from the GPU does not load on a machine without one unless the
+   weights are moved to the CPU first or `map_location` is given. The bundle does both.
+
+### Note
+
+`fold0.pt` records commit `fd3c30c`, the commit before this step's edits were
+committed. Friday's five-fold run from a clean tree replaces it.
