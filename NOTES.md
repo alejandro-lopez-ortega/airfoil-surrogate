@@ -1779,3 +1779,131 @@ Two questions, two thresholds:
 - Not covered: the GBM (its gate: tree counts exact, MAE within 1e-6); `mlp_tuned` folds 1–4;
   any other machine, because the remote is local.
 - Merged `m4-dvc` into `main`.
+## 2026-10-12 — M4 week 2, Monday: parameters out of the code
+
+Branch `m4-tracking`. Applied the `config` step of `m4w2_apply.py`. No modelling work.
+
+### What moved
+
+- Every training parameter now lives in `configs/train.toml`: a `[protocol]` table
+  (data version, seed, validation fraction, stopping metric) shared by every model,
+  and one `[models.<name>]` table per `--model` name.
+- `scripts/train_config.py` (new) reads the file. TOML rather than YAML: `tomllib`
+  ships with Python, and PyYAML reads `lr: 1e-3` as a string.
+- The old names survive and read from the file: `SEED`, `VAL_FRACTION`, `GBM_PARAMS`,
+  `EARLY_STOPPING_ROUNDS`, `MLP_PARAMS`, `MLP_TUNED`, `STOP_METRIC`, `DATA_VERSION`.
+  Nothing that imports them changed (`sweep_mlp.py`, `compare_models.py`, ...).
+- `run_cv.py`: the three MLP adapters and the `MODELS` dict are replaced by
+  `make_fit_predict(name)`, which builds a model from its table. `--model` choices
+  are the tables in the file.
+## 2026-10-12 — M4 week 2, Tuesday's step done Monday: the saved model
+
+Applied the `bundle` step of `m4w2_apply.py`.
+
+### What changed
+
+- `train_mlp.py`: `save_bundle`, `load_bundle`, `predict_bundle`. One file per
+  network holds the weights, the standardiser's four vectors, the feature and
+  target lists, each target's range in the training rows, the data version and
+  the commit.
+- `fit_predict_mlp` takes `save_to` and saves after the best epoch's weights are
+  restored. Without it, nothing changes.
+- `cv_harness.py` passes a `model_dir` through `run_cv` and `run_fold`.
+- `run_cv.py --save-models` writes `models/<model>_<v>/fold<k>.pt`. MLPs only.
+- `scripts/check_bundles.py` (new): loads each saved file, predicts its fold's
+  rows, compares with committed predictions. Nothing is retrained.
+- `/models` is gitignored; DVC takes it on Friday.
+
+### Gates (mlp_tuned, fold 0, 59,407 rows)
+
+- **2a:** with `--save-models`, predictions equal the committed ones, max abs
+  difference 0.0. Training took 49 s.
+- **2b:** `fold0.pt` (16,897,597 bytes) reloaded in a fresh process on the GPU:
+  worst difference 0.0.
+
+### FINDING: GPU-trained, CPU-run differs by ~3e-6
+
+| target | max abs difference, CPU vs GPU |
+|---|---|
+| cl | 2.7e-6 |
+| log10_cd | 2.3e-6 |
+| cm | 3.9e-7 |
+
+- Predictions: mine, below 1e-8 (miss). Claude's, 1e-7 to 1e-5 (hit).
+- A few tens of float32 rounding steps; likely summation order in the 1024-wide
+  layers, compounded over five of them. Unverified.
+- Four orders of magnitude below the model's cl error (0.034).
+- **M5's serving test cannot use equality.** Tolerance: 1e-5 on cl and log10_cd.
+
+### Three traps the bundle is built around
+
+1. Weights without the standardiser are not a model: they map z-scores to z-scores.
+2. `torch.load` refuses numpy arrays by default (`weights_only=True`), so the
+   standardiser's statistics are stored as tensors.
+3. A file saved from the GPU does not load on a machine without one unless the
+   weights are moved to the CPU first or `map_location` is given. The bundle does both.
+
+### Note
+
+`fold0.pt` records commit `fd3c30c`, the commit before this step's edits were
+committed. Friday's five-fold run from a clean tree replaces it.
+
+## 2026-10-13 — M4 week 2: MLflow rehearsed in a throwaway folder
+
+`~/scratch/mlflow-try`, MLflow 3.17.1 under uv. Three pretend runs, logged by hand:
+params, tags, a 40-point metric curve, a single metric, one artifact.
+
+- Records went to `mlflow.db` (SQLite); logged files to `mlruns/<exp>/<run>/artifacts/`.
+- The UI opens in "GenAI" mode by default, where runs appear as "evaluation runs"
+  of an LLM app and the overview is traces and token usage. The **Model training**
+  toggle at the top left gives the runs table, chart view and Compare.
+- `mlflow.search_runs` gives the same records as a DataFrame; the terminal table
+  is enough for most checks.
+- **What MLflow does not record:** a run from an uncommitted edit shows the same
+  commit as the runs before it. The commit tag says what was checked in, not what
+  ran. Thursday's step adds a `git_dirty` tag of its own.
+## 2026-10-14 — M4 week 2, Thursday's step done Wednesday: every run recorded
+
+- `uv add mlflow` (3.17.1). The lock file bumped `typing_extensions` 4.15.0 → 4.16.x,
+  nothing else. Linear and `mlp_tuned` fold 0 reproduce in the new environment:
+  max abs difference 0.0.
+- Applied the `mlflow` step of `m4w2_apply.py`. `run_cv.py`'s `main()` now runs
+  inside `mlflow.start_run`: before training, the model's table and the protocol
+  as params, and tags for `git_dirty`, the dataset's md5 and the output path;
+  after, the headline MAEs, cl MAE per fold, each fold's training curve (or the
+  GBM's tree counts), and the config file and diagnostics as artifacts.
+- `git_dirty` is read from `git status --porcelain --untracked-files=no` before
+  the run writes anything. MLflow's own commit tag says what was checked in, not
+  what ran (Tuesday's rehearsal); this tag says whether the two agree. A run with
+  `dirty True` is not citable as a result.
+- `scripts/show_runs.py` (new): the runs as a terminal table.
+- Store: `mlflow.db` (SQLite) and `mlruns/` in the repo root, both gitignored.
+  Run from the repo root, always. The database stores `mlruns/`'s absolute path,
+  so moving the repo folder orphans old runs' artifacts. Rerunning rebuilds it.
+- First two recorded runs, commit a925f83, dirty False:
+
+| run       | folds | cl_mae  | cd_mae   | cm_mae   | seconds |
+| --------- | ----- | ------- | -------- | -------- | ------- |
+| linear    | all   | 0.08509 | 0.005923 | 0.01321  | 3.3     |
+| mlp_tuned | 0     | 0.03334 | 0.001829 | 0.004493 | 39.8    |
+## 2026-10-14 — M4 week 2: the gate, passed Wednesday
+
+All four models from `configs/train.toml`, all five folds, recorded in MLflow,
+commit a90ac43, tree clean.
+
+| model | max abs difference vs committed | MAE difference | time |
+|---|---|---|---|
+| linear | 0.0 | 0.0 | 3 s |
+| gbm | cl 4.2e-3, log10_cd 0.0, cm 3.1e-4 | cl 1.4e-7; 15 tree counts identical | 120 s |
+| mlp (v0) | 0.0 | 0.0 | 96 s |
+| mlp_tuned | 0.0 | 0.0 | 177 s |
+
+- The MLflow table (`show_runs.py --full`) is the README table: cl 0.0851 /
+  0.0606 / 0.0400 / 0.0337; cd 0.00191 for the shipped model.
+- `--save-models` wrote `models/mlp_tuned_v2/fold{0..4}.pt`, 85 MB. All five reload
+  to their committed predictions, worst difference 0.0 (`check_bundles.py`).
+- `models/` under DVC: `models.dvc` committed, pushed to the local remote.
+- **Clean clone:** `git clone`, `uv sync`, `dvc pull` (1708 files fetched: data and
+  models), `check_bundles.py` → worst 0.0. Nothing retrained. This is what M5
+  starts from.
+- Not in the gate: `mlp_tuned_clamp` (same network, clipped outputs).

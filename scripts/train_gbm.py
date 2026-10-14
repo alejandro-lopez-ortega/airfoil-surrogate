@@ -31,26 +31,22 @@ import pandas as pd
 # RESULTS are re-exported from here because the other scripts import them from
 # this module.
 from versions import DATA_VERSION, DATASET, RESULTS, versioned  # noqa: F401
+from train_config import PROTOCOL, model_config
 
 CST_COLS = [f"u{i}" for i in range(8)] + [f"l{i}" for i in range(8)] + \
            ["le_weight", "te_thickness"]
 FEATURES = CST_COLS + ["log10_re", "alpha"]
 TARGETS = ["cl", "log10_cd", "cm"]
 
-VAL_FRACTION = 0.2
-SEED = 42
+VAL_FRACTION = PROTOCOL["val_fraction"]
+SEED = PROTOCOL["seed"]
 
 # Near-default on purpose. Hyperparameter search is week 2 at the earliest,
 # and tuning before you know the floor is how you spend a day moving a number
 # that was never the bottleneck.
-GBM_PARAMS = dict(
-    n_estimators=20000,
-    learning_rate=0.05,
-    num_leaves=63,
-    random_state=SEED,
-    verbose=-1,
-)
-EARLY_STOPPING_ROUNDS = 50
+_GBM = model_config("gbm")
+GBM_PARAMS = dict(_GBM["params"], random_state=SEED)
+EARLY_STOPPING_ROUNDS = _GBM["early_stopping_rounds"]
 
 
 def split_train_val(trainval: pd.DataFrame, val_fraction: float = VAL_FRACTION,

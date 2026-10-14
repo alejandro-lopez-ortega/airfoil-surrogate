@@ -11,6 +11,7 @@ dependencies = [
     "aerosandbox>=4.2.8",
     "lightgbm>=4.7.0",
     "matplotlib>=3.11.1",
+    "mlflow>=3.17.1",
     "neuralfoil>=0.3.3",
     "numpy>=2.4.4",
     "pandas>=3.0.5",

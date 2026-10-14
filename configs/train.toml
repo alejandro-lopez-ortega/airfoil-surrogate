@@ -1,0 +1,46 @@
+# Every training parameter, in one place (M4 week 2).
+# scripts/train_config.py reads this file; the scripts hold no values of their own.
+# A change here changes results: commit it with the run that used it.
+
+[protocol]                      # shared by every model, so every comparison stays paired
+data_version = "v2"             # which dataset: data/processed/m3_dataset_<v>.parquet
+seed = 42                       # validation split, GBM random_state, MLP init and batch order
+val_fraction = 0.2              # share of the training airfoils held out for early stopping
+stop_metric = "val_mae"         # what MLP early stopping watches (decided 23 Sep)
+
+[models.gbm]                    # LightGBM, near-default, never tuned
+kind = "gbm"
+early_stopping_rounds = 50
+[models.gbm.params]
+n_estimators = 20000
+learning_rate = 0.05
+num_leaves = 63
+verbose = -1
+
+[models.linear]                 # the floor plus a shift linear in the CST weights; nothing to set
+kind = "linear"
+
+[models.mlp]                    # v0, frozen 21 Sep -- never redefined
+kind = "mlp"
+[models.mlp.params]
+hidden = [256, 256, 256]
+lr = 1e-3
+weight_decay = 1e-4
+batch_size = 1024
+max_epochs = 500
+patience = 30
+
+[models.mlp_tuned]              # the sweep's winner, 25 Sep -- the shipped model
+kind = "mlp"
+[models.mlp_tuned.params]
+hidden = [1024, 1024, 1024, 1024, 1024]
+lr = 1e-3
+weight_decay = 1e-2
+batch_size = 1024
+max_epochs = 500
+patience = 30
+
+[models.mlp_tuned_clamp]        # the same network, predictions clipped to the training range
+kind = "mlp"
+clamp = true
+params_of = "mlp_tuned"

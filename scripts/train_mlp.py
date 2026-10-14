@@ -38,6 +38,8 @@ import argparse
 import copy  # noqa: F401 -- train_early_stopping needs it; see the trap in its docstring
 import time
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import torch
@@ -52,28 +54,22 @@ from analyze_cv import lift_curve_slopes
 from tail_diagnostics import tail_diagnostics
 
 
-from versions import FIGS, versioned  # noqa: E402
+from versions import DATA_VERSION, FIGS, versioned  # noqa: E402
+from train_config import PROTOCOL, model_config  # noqa: E402
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # v0, frozen in week-2 decision 3. Boring on purpose: everything interesting is
 # a Friday experiment measured against this. Session C is the first user; today
 # only `hidden` is touched.
-MLP_PARAMS = dict(
-    hidden=[256, 256, 256],
-    lr=1e-3,
-    weight_decay=1e-4,
-    batch_size=1024,
-    max_epochs=500,
-    patience=30,          # Session C
-)
+MLP_PARAMS = model_config("mlp")["params"]
 
 # The sweep's winner (sweep_mlp.py, 30 runs, fold-0 validation, Fri 25 Sep).
 # Depth 5 beat depth 3 by 8.7-10% on three-seed means, every depth-5 seed below
 # every depth-3 seed; width 1024 over 2048 on cost (2.2%, inside the noise band);
 # weight decay barely matters (0 to 0.1 within ~3%); a plateau schedule gained
 # nothing. MLP_PARAMS above stays v0 -- what "mlp" has meant in every result.
-MLP_TUNED = dict(MLP_PARAMS, hidden=[1024] * 5, weight_decay=1e-2)
+MLP_TUNED = model_config("mlp_tuned")["params"]
 
 # What early stopping watches, decided Wed 23 Sep, on principle and before any
 # result under it existed. Under val MSE one validation airfoil (b707b, an
@@ -81,7 +77,7 @@ MLP_TUNED = dict(MLP_PARAMS, hidden=[1024] * 5, weight_decay=1e-2)
 # effect chose the epoch. MAE gives every row linear pull instead of quadratic,
 # and it is the metric we report. Stopping only: the TRAINING loss stays MSE
 # (decision 5). Every place that decides or checks "best" reads this constant.
-STOP_METRIC = "val_mae"
+STOP_METRIC = PROTOCOL["stop_metric"]
 
 # The gate's own settings, and the reasons they differ from v0:
 #   weight_decay=0  -- the target is the least-squares optimum EXACTLY, and
@@ -489,9 +485,69 @@ def _check_history(history: pd.DataFrame, patience: int, max_epochs: int) -> int
         )
     return best_epoch
 
+# ----------------------------------------------------------------------------
+# The saved model (M4 week 2). Until now fit_predict_mlp returned predictions
+# and threw the network away; M5 cannot serve what was never saved.
+# ----------------------------------------------------------------------------
+def save_bundle(path, model: nn.Module, sc: Standardizer, params: dict,
+                train: pd.DataFrame) -> None:
+    """Everything a fresh process needs to predict, in one file.
+
+    The weights alone are not a model: without the standardiser's four vectors
+    they map z-scores to z-scores, and without the feature list nobody knows
+    which column goes where. Tensors, lists and strings only -- torch.load's
+    default (weights_only=True) refuses numpy arrays, so the standardiser's
+    statistics are stored as tensors. Weights are moved to the CPU first, so
+    the file loads on a machine with no GPU.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save({
+        "state_dict": {k: v.detach().cpu() for k, v in model.state_dict().items()},
+        "hidden": list(params["hidden"]),
+        "features": list(FEATURES),
+        "targets": list(TARGETS),
+        "x_mean": torch.tensor(sc.x_mean), "x_std": torch.tensor(sc.x_std),
+        "y_mean": torch.tensor(sc.y_mean), "y_std": torch.tensor(sc.y_std),
+        # the range of each target in THIS model's training rows: what the
+        # clamp uses, and what a caller needs to flag an out-of-range prediction
+        "y_min": torch.tensor(train[TARGETS].min().to_numpy(np.float64)),
+        "y_max": torch.tensor(train[TARGETS].max().to_numpy(np.float64)),
+        "data_version": DATA_VERSION,
+        "commit": git_hash(),
+    }, path)
+
+
+def load_bundle(path, device: torch.device = DEVICE):
+    """(model, standardiser, bundle) from a file written by save_bundle."""
+    b = torch.load(path, map_location=device, weights_only=True)
+    assert b["features"] == FEATURES and b["targets"] == TARGETS, (
+        f"{path} was trained on different columns, or a different column order, "
+        f"than this code uses: {b['features']} -> {b['targets']}"
+    )
+    model = build_mlp(b["hidden"], len(b["features"]), len(b["targets"])).to(device)
+    model.load_state_dict(b["state_dict"])
+    model.eval()
+    sc = Standardizer()
+    for name in ("x_mean", "x_std", "y_mean", "y_std"):
+        setattr(sc, name, b[name].cpu().numpy())
+    return model, sc, b
+
+
+def predict_bundle(path, df: pd.DataFrame, device: torch.device = DEVICE,
+                   clamp: bool = False) -> dict[str, np.ndarray]:
+    """Original-unit predictions for any frame that carries FEATURES."""
+    model, sc, b = load_bundle(path, device)
+    X = torch.as_tensor(sc.transform_features(df), dtype=torch.float32, device=device)
+    y_hat = sc.inverse_transform_targets(predict(model, X))
+    if clamp:
+        y_hat = np.clip(y_hat, b["y_min"].cpu().numpy(), b["y_max"].cpu().numpy())
+    return {t: y_hat[:, i] for i, t in enumerate(TARGETS)}
+
+
 def fit_predict_mlp(train: pd.DataFrame, val: pd.DataFrame, test: pd.DataFrame,
                     seed: int = SEED, params: dict | None = None,
-                    clamp: bool = False) -> tuple[dict[str, np.ndarray], pd.DataFrame]:
+                    clamp: bool = False, save_to=None) -> tuple[dict[str, np.ndarray], pd.DataFrame]:
     """Fit an MLP on the training data and predict on the test data.
 
     Returns:
@@ -520,6 +576,9 @@ def fit_predict_mlp(train: pd.DataFrame, val: pd.DataFrame, test: pd.DataFrame,
     best = history[STOP_METRIC].min()
     assert abs(evaluate(model, X_val, y_val)[STOP_METRIC] - best) <= 1e-5 * best, \
         "restore failed"
+
+    if save_to is not None:                 # after the restore: the best epoch's weights
+        save_bundle(f"{save_to}.pt", model, sc, p, train)
 
     # z-units -> original units, then one 1-D array per target.
     y_hat = sc.inverse_transform_targets(predict(model, X_test))

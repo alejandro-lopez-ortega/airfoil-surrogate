@@ -17,3 +17,7 @@ git_token*
 logs/
 *:Zone.Identifier
 results/m3_mlp_preds_*.parquet
+/models
+
+# MLflow's local store (M4 week 2): an index of runs, rebuilt by rerunning
+mlflow.db
