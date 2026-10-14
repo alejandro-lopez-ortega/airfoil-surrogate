@@ -29,10 +29,14 @@ reproduce the committed OOF file exactly.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import subprocess
+import time
 from functools import partial
 from pathlib import Path
 
 import lightgbm as lgb
+import mlflow
 import numpy as np  # noqa: F401 -- fit_predict_linear needs it once written
 import pandas as pd
 
@@ -42,7 +46,7 @@ from train_gbm import (
     git_hash,
 )
 from versions import DATA_VERSION, versioned
-from train_config import MODELS, PROTOCOL, model_config
+from train_config import CONFIG_PATH, MODELS, PROTOCOL, model_config
 from train_gbm import CST_COLS, compute_floor  # noqa: F401 -- for fit_predict_linear
 from cv_harness import N_FOLDS, run_cv, summarize
 
@@ -166,6 +170,71 @@ def default_paths(model: str, folds: list[int] | None) -> tuple[Path, Path]:
             versioned(f"m3_diag_{model}{partial}", "csv"))
 
 
+# ----------------------------------------------------------------------------
+# Tracking (M4 week 2). One MLflow run per call of this script: which code,
+# which parameters, which data, what came out. The results of record stay
+# where they were (results/ in git, models/ under DVC); MLflow is the index
+# that says which run produced them.
+# ----------------------------------------------------------------------------
+TRACKING_URI = "sqlite:///mlflow.db"      # run records here, logged files in ./mlruns/ -- both gitignored
+
+
+def _git(*args: str) -> str:
+    return subprocess.run(["git", *args], capture_output=True, text=True).stdout.strip()
+
+
+def md5(path) -> str:
+    """The same hash DVC records for a file, so the two can be compared."""
+    return hashlib.md5(Path(path).read_bytes()).hexdigest()
+
+
+def headline(oof: pd.DataFrame) -> dict[str, float]:
+    """The README table's numbers: MAE per target, plus cd in original units."""
+    out = {f"{t}_mae": float(np.abs(oof[f"{t}_pred"] - oof[t]).mean()) for t in TARGETS}
+    out["cd_mae"] = float(np.abs(10 ** oof["log10_cd_pred"] - 10 ** oof["log10_cd"]).mean())
+    return out
+
+
+def log_start(args, cfg: dict, dirty: bool, out: Path) -> None:
+    """What is known before training: parameters, code state, data."""
+    extra = {k: v for k, v in cfg.items() if k not in ("kind", "clamp", "params", "params_of")}
+    mlflow.log_params({
+        "model": args.model, "kind": cfg["kind"], "clamp": cfg["clamp"],
+        "folds": "all" if args.folds is None else " ".join(map(str, sorted(args.folds))),
+        **extra, **cfg["params"], **PROTOCOL,
+    })
+    # MLflow records the commit itself (tag mlflow.source.git.commit). It does
+    # not record whether the working tree matched that commit, so we do.
+    mlflow.set_tags({"git_dirty": dirty, "dataset": str(DATASET),
+                     "dataset_md5": md5(DATASET), "oof": str(out)})
+
+
+def log_results(oof: pd.DataFrame, diag, out: Path, diag_out: Path, model_dir, seconds: float) -> None:
+    """What is known after: the headline numbers, the per-fold view, the curves."""
+    mlflow.log_metrics({**headline(oof), "rows": len(oof), "seconds": seconds})
+    per_fold = np.abs(oof["cl_pred"] - oof["cl"]).groupby(oof["fold"]).mean()
+    for fold, v in per_fold.items():
+        mlflow.log_metric("fold_cl_mae", float(v), step=int(fold))
+
+    if diag is not None and "epoch" in diag.columns:      # an MLP: one training curve per fold
+        for r in diag.itertuples():
+            mlflow.log_metric(f"fold{r.fold}/val_mae", r.val_mae, step=r.epoch)
+            mlflow.log_metric(f"fold{r.fold}/train_loss", r.train_loss, step=r.epoch)
+        best = diag.loc[diag.groupby("fold")["val_mae"].idxmin()]
+        for r in best.itertuples():
+            mlflow.log_metric("best_epoch", r.epoch, step=r.fold)
+    if diag is not None and "trees" in diag.columns:      # the GBM: trees kept, per target and fold
+        for (fold, target), n in diag.groupby(["fold", "target"])["trees"].first().items():
+            mlflow.log_metric(f"trees_{target}", int(n), step=int(fold))
+
+    mlflow.set_tag("oof_md5", md5(out))
+    if model_dir is not None:
+        mlflow.set_tag("models", str(model_dir))
+    mlflow.log_artifact(str(CONFIG_PATH))
+    if diag is not None:
+        mlflow.log_artifact(str(diag_out))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", choices=sorted(MODELS), default="gbm")
@@ -188,28 +257,46 @@ def main() -> None:
     elif args.diag_out is not None:
         diag_out = args.diag_out
 
+    cfg = model_config(args.model)
+    model_dir = None
+    if args.save_models:
+        if cfg["kind"] != "mlp":
+            ap.error("--save-models: only the MLPs know how to save themselves so far")
+        model_dir = Path("models") / f"{args.model}_{DATA_VERSION}"
+
+    # Asked BEFORE this run writes anything: does HEAD describe the code about to run?
+    dirty = bool(_git("status", "--porcelain", "--untracked-files=no"))
+    if dirty:
+        print("WARNING: uncommitted changes -- the commit recorded for this run "
+              "does not describe the code that ran (tag git_dirty)\n")
+
     df = pd.read_parquet(DATASET)
     print(f"{args.model}   {len(df):,} rows  {df['airfoil'].nunique()} airfoils  "
           f"commit {git_hash()}\n")
 
-    model_dir = None
-    if args.save_models:
-        if model_config(args.model)["kind"] != "mlp":
-            ap.error("--save-models: only the MLPs know how to save themselves so far")
-        model_dir = Path("models") / f"{args.model}_{DATA_VERSION}"
+    mlflow.set_tracking_uri(TRACKING_URI)
+    mlflow.set_experiment(f"cv_{DATA_VERSION}")
+    run_name = args.model
+    if args.folds is not None:
+        run_name += "_folds" + "".join(map(str, sorted(args.folds)))
+    with mlflow.start_run(run_name=run_name):
+        log_start(args, cfg, dirty, out)
+        t0 = time.perf_counter()
 
-    oof, diag = run_cv(df, make_fit_predict(args.model), args.folds, model_dir)
-    if model_dir is not None:
-        print(f"saved {len(list(model_dir.glob('fold*.pt')))} model file(s) in {model_dir}/")
+        oof, diag = run_cv(df, make_fit_predict(args.model), args.folds, model_dir)
+        seconds = time.perf_counter() - t0
+        if model_dir is not None:
+            print(f"saved {len(list(model_dir.glob('fold*.pt')))} model file(s) in {model_dir}/")
 
-    out.parent.mkdir(parents=True, exist_ok=True)
-    oof.to_parquet(out, index=False)
-    print(f"wrote {out}  ({len(oof):,} rows)")
-    if diag is not None:
-        diag.to_csv(diag_out, index=False)
-        print(f"wrote {diag_out}")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        oof.to_parquet(out, index=False)
+        print(f"wrote {out}  ({len(oof):,} rows)")
+        if diag is not None:
+            diag.to_csv(diag_out, index=False)
+            print(f"wrote {diag_out}")
 
-    summarize(oof, args.model)
+        summarize(oof, args.model)
+        log_results(oof, diag, out, diag_out, model_dir, seconds)
 
 
 if __name__ == "__main__":
