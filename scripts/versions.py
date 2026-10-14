@@ -20,9 +20,10 @@ repo, and only one of them moves:
                results/figs/<v>/ for anything later, so v1's tracked PNGs
                are never overwritten
 
-To move: change DATA_VERSION, commit, run. The version is in every output
-file's name, and the commit hash is in every report, so any number traces back
-to both.
+To move: change `data_version` under [protocol] in configs/train.toml, commit,
+run. DATA_VERSION below is read from that file (M4 week 2). The version is in
+every output file's name, and the commit hash is in every report, so any
+number traces back to both.
 """
 
 from __future__ import annotations

@@ -8,7 +8,7 @@ harness accepts:
     fit_predict(train, val, test) -> ({target: preds}, diag_frame_or_None)
 
     uv run scripts/run_cv.py                      # gbm, exactly as week 1
-    uv run scripts/run_cv.py --model linear       # Session F, once written
+    uv run scripts/run_cv.py --model linear       # any [models.<name>] table of configs/train.toml
     uv run scripts/run_cv.py --model gbm --folds 0 --out /tmp/f0.parquet
 
 Output names. The GBM keeps week 1's -- analyze_cv.py, compare_neuralfoil.py
@@ -18,6 +18,17 @@ and results/m3_week1_summary.md all point at them:
     <model>  results/m3_oof_<model>_<v>.parquet  results/m3_diag_<model>_<v>.csv
 
 <v> is DATA_VERSION from versions.py; with v1 these are exactly week 1's names.
+
+M4 week 2. The models come from configs/train.toml: `--model <name>` is any
+[models.<name>] table there, built by make_fit_predict. Every call is recorded
+in MLflow (sqlite:///mlflow.db, experiment cv_<v>): parameters, the commit and
+whether the tree was clean (tag git_dirty), the dataset's md5, the headline
+MAEs, each fold's training curve, and the config file. `--save-models` keeps
+each fold's MLP in models/<model>_<v>/fold<k>.pt (train_mlp.save_bundle).
+
+    uv run scripts/run_cv.py --model mlp_tuned --save-models
+    uv run scripts/show_runs.py                   # the recorded runs, as a table
+    uv run mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5000
 
 REFACTOR GATE (run once, Monday): the GBM through the new harness must
 reproduce the committed OOF file exactly.

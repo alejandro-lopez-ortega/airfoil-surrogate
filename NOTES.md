@@ -1882,7 +1882,28 @@ params, tags, a 40-point metric curve, a single metric, one artifact.
   so moving the repo folder orphans old runs' artifacts. Rerunning rebuilds it.
 - First two recorded runs, commit a925f83, dirty False:
 
-| run | folds | cl_mae | cd_mae | cm_mae | seconds |
-|---|---|---|---|---|---|
-| linear | all | 0.08509 | 0.005923 | 0.01321 | 3.3 |
-| mlp_tuned | 0 | 0.03334 | 0.001829 | 0.004493 | 39.8 |
+| run       | folds | cl_mae  | cd_mae   | cm_mae   | seconds |
+| --------- | ----- | ------- | -------- | -------- | ------- |
+| linear    | all   | 0.08509 | 0.005923 | 0.01321  | 3.3     |
+| mlp_tuned | 0     | 0.03334 | 0.001829 | 0.004493 | 39.8    |
+## 2026-10-14 — M4 week 2: the gate, passed Wednesday
+
+All four models from `configs/train.toml`, all five folds, recorded in MLflow,
+commit a90ac43, tree clean.
+
+| model | max abs difference vs committed | MAE difference | time |
+|---|---|---|---|
+| linear | 0.0 | 0.0 | 3 s |
+| gbm | cl 4.2e-3, log10_cd 0.0, cm 3.1e-4 | cl 1.4e-7; 15 tree counts identical | 120 s |
+| mlp (v0) | 0.0 | 0.0 | 96 s |
+| mlp_tuned | 0.0 | 0.0 | 177 s |
+
+- The MLflow table (`show_runs.py --full`) is the README table: cl 0.0851 /
+  0.0606 / 0.0400 / 0.0337; cd 0.00191 for the shipped model.
+- `--save-models` wrote `models/mlp_tuned_v2/fold{0..4}.pt`, 85 MB. All five reload
+  to their committed predictions, worst difference 0.0 (`check_bundles.py`).
+- `models/` under DVC: `models.dvc` committed, pushed to the local remote.
+- **Clean clone:** `git clone`, `uv sync`, `dvc pull` (1708 files fetched: data and
+  models), `check_bundles.py` → worst 0.0. Nothing retrained. This is what M5
+  starts from.
+- Not in the gate: `mlp_tuned_clamp` (same network, clipped outputs).
