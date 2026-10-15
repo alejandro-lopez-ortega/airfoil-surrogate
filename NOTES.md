@@ -1907,3 +1907,45 @@ commit a90ac43, tree clean.
   models), `check_bundles.py` → worst 0.0. Nothing retrained. This is what M5
   starts from.
 - Not in the gate: `mlp_tuned_clamp` (same network, clipped outputs).
+## 2026-10-14 — M4 week 2 closed, two days early
+
+**Done:** every training parameter in `configs/train.toml`; every `run_cv.py`
+call recorded in MLflow with its commit, clean-tree flag, parameters and data
+hash; the shipped model's five fold networks saved under DVC and reloading to
+their committed predictions, on this machine and from a clean clone.
+
+**Numbers that changed in my understanding this week**
+- GBM reproducibility: tree counts exact, MAE to ~1e-5 (was written as ~1e-6).
+- GPU-trained, CPU-run: differs by up to 2.7e-6 on cl. M5's serving test needs
+  a tolerance, 1e-5.
+- Timings: mlp_tuned 40 s per fold, 177 s for five; GBM 120 s; mlp v0 96 s.
+
+**Left open, on purpose**
+- Which model M5 serves: one fold's network, the average of the five, or a refit
+  on every airfoil. M5's first decision. The five together also give a spread,
+  one candidate for the confidence signal.
+- The CI question for week 3: GitHub's runner cannot reach the local DVC remote.
+  Either CI runs only data-free tests (config, bundle round trip on a synthetic
+  frame, the least-squares gate, ruff) with the data gates behind a pytest
+  marker, or DVC gets a real remote now.
+
+**M4 after two weeks:** data and models under DVC ✔ · config-driven ✔ ·
+experiments tracked ✔ · a clean clone reproduces M3 ✔ (all four models, all five
+folds, today) · pytest and ruff in GitHub Actions: week 3.
+
+## 2026-10-15 — Off-site DVC remote: Backblaze B2
+
+- Bucket `airfoil-surrogate-dvc`, private, region us-west-004; application key `dvc`
+  restricted to that bucket, read and write. Free tier: 10 GB stored, egress free
+  up to 3× storage; the project uses ~150 MB.
+- DVC remote `backup` (`s3://airfoil-surrogate-dvc/dvc`, `endpointurl` set) in
+  `.dvc/config`, committed. Keys in `.dvc/config.local` via `dvc remote modify
+  --local`, ignored by `.dvc/.gitignore`, never in git. `localstore` stays default.
+- Needed `uv tool install --force 'dvc[s3]'`: the plain install has no S3 support.
+- `dvc push -r backup`: 1708 files, `Cache and remote 'backup' are in sync.`
+- **Gate:** a fresh clone with only `config.local` copied in, `dvc pull -r backup`,
+  `check_bundles.py` → worst 0.0 on all five folds. (The clone needed the two
+  `dvc remote add/modify` lines because `.dvc/config` was not yet committed.)
+- CI decision: GitHub Actions runs the data-free tests in week 3; the data gates
+  stay local behind a pytest marker. CI pulls from this bucket at M6, with a
+  separate read-only key as a GitHub secret.

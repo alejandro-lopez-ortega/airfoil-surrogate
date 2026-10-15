@@ -62,8 +62,9 @@ The raw UIUC coordinates (`data/raw/`), all processed data (`data/processed/`)
 and the fitted networks (`models/`) are versioned with [DVC](https://dvc.org).
 Git tracks one small pointer file per folder, `data/raw.dvc`, `data/processed.dvc`
 and `models.dvc`, holding a hash of the folder's contents, and `dvc pull` fetches
-the files that match it. The DVC remote is a folder on the development machine
-for now, so `dvc pull` works only there; a public remote is planned. The other
+the files that match it. The default DVC remote is a folder on the development machine; a private Backblaze B2 bucket 
+(dvc pull -r backup) holds an off-site copy. Both need the author’s credentials, so dvc pull works 
+only for the author; a public remote is planned for M6. The other
 anchors every result depends on are in git: the manifests, the fold file and the
 training configuration in `configs/`, and the results.
 
