@@ -1971,3 +1971,21 @@ folds, today) · pytest and ruff in GitHub Actions: week 3.
   file against the polars; CST gate CL 0.5580; linear < 1e-9; mlp_tuned five folds
   max |diff| = 0; GBM tree counts identical, MAE within 1e-5; five bundles reload
   to 0. The M4 claim as one command, on the development machine. Clean clone: Sat.
+- Wednesday's tests, done Tuesday: test_config (8), test_run_cv (9), test_bundles (8),
+  test_compare_oof (5). `uv run pytest -m "not data"`: 68 passed, 21 s.
+  - test_config: the TOML is the file the code reads; the frozen decisions (mlp v0,
+    mlp_tuned 1024x5 wd 1e-2, clamp via params_of) are what the file says; the old
+    names in the scripts come from it; a copy with hidden=[8] resolves to [8].
+  - test_run_cv: the factory builds each kind from its table; week-1 output names;
+    the linear baseline beats the floor and ignores val; headline arithmetic;
+    show_runs on a throwaway MLflow store.
+  - test_bundles: the saved model reloads bit-identically in a fresh interpreter;
+    loads with weights_only=True; refuses reordered features; the standardiser
+    travels in the file; check_bundles.py prints worst 0 on its own bundle.
+  - test_compare_oof: identical files 0 and exit 0; a planted 1e-3 reported, and
+    --tol decides the exit; partial runs compared on their own folds; a missing
+    row refused; --trees reports identical / DIFFERENT.
+- Ruff caught a check lost in a hand edit of test_config (an unused import was the
+  only sign). Restored, not --fixed.
+- filterwarnings: ignore DeprecationWarning from mlflow (its own SQLAlchemy calls).
+
