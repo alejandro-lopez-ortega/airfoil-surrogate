@@ -1949,3 +1949,25 @@ folds, today) · pytest and ruff in GitHub Actions: week 3.
 - CI decision: GitHub Actions runs the data-free tests in week 3; the data gates
   stay local behind a pytest marker. CI pulls from this bucket at M6, with a
   separate read-only key as a GitHub secret.
+## 2026-10-20 — M4 week 3: tests and ruff
+
+- pytest 9.1.1 and ruff 0.17.1 as dev dependencies. `tests/`: 38 data-free tests
+  (QC kernels 14, folds 6, protocol 11, torch path 7) and 7 data gates behind
+  `-m data`. `uv run pytest -m "not data"`: 38 passed, 11 s.
+- Ruff under a named rule set (E4 E7 E9 F I UP B; B905 ignored): 51 findings -> 0.
+  31 safe fixes (import order, Optional -> X | None, empty f-strings, typing ->
+  collections.abc). By hand:
+  - src/airfoil_surrogate/valley_depth.py removed: the 24 Aug prototype, never
+    imported, used np without importing it (F821 x5). qc_polars.py owns the kernel.
+  - scripts/m4w2_apply.py removed from the repo: last week's one-shot patch script.
+  - frame_check.py: the loop's arrays bound as defaults of mismatch (B023 x6);
+    output identical to results/m3_frame_check_v2.txt.
+  - train_mlp.py: the duplicate "seconds"/"best" keys in the epoch row (F601).
+  - fit_cst.py: `l` kept, noqa E741 (u/l pairs, as in the CST columns).
+  - E702 x4 split; xfoil.py preflight: `raise SystemExit(1) from None` (B904).
+  - run_cv.py: stale noqa F401 comments removed.
+- Driver preflight after the fixes: OK, N=160.
+- **`uv run pytest -m data`: 7 passed, 344 s.** Dataset check 295,326 rows; fold
+  file against the polars; CST gate CL 0.5580; linear < 1e-9; mlp_tuned five folds
+  max |diff| = 0; GBM tree counts identical, MAE within 1e-5; five bundles reload
+  to 0. The M4 claim as one command, on the development machine. Clean clone: Sat.
