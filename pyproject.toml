@@ -30,3 +30,35 @@ url = "https://download.pytorch.org/whl/cu130"
 [build-system]
 requires = ["uv_build>=0.12.3,<0.13.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+    "ruff>=0.17.1",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["scripts", "src"]
+addopts = "-q --strict-markers"
+markers = [
+    "data: needs data/ and models/ from dvc pull; the M4 reproduction gate, local only until M6",
+]
+
+# The rule set is named, not inherited. Ruff 0.16 moved its default from 59
+# rules to 413, so "whatever the default is" would change the gate with every
+# upgrade. These are the ones worth failing a build over:
+#   E4/E7/E9, F   pyflakes and the syntax-level pycodestyle checks (the old default)
+#   I             import order, so diffs stop reshuffling imports
+#   UP            syntax the Python version supports (Optional[x] -> x | None)
+#   B             bugbear: mutable defaults, unused loop variables, bare except
+[tool.ruff]
+line-length = 100
+src = ["src", "scripts"]          # so isort knows train_gbm, cv_harness, ... are ours
+extend-exclude = ["notebooks"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
+ignore = [
+    "B905",   # zip() without strict=: fires on every zip in the repo, says nothing
+]
