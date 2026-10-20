@@ -44,6 +44,9 @@ addopts = "-q --strict-markers"
 markers = [
     "data: needs data/ and models/ from dvc pull; the M4 reproduction gate, local only until M6",
 ]
+filterwarnings = [
+    "ignore::DeprecationWarning:mlflow",   # mlflow's own SQLAlchemy calls; not ours to fix
+]
 
 # The rule set is named, not inherited. Ruff 0.16 moved its default from 59
 # rules to 413, so "whatever the default is" would change the gate with every

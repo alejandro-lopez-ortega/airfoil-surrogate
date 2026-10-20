@@ -35,6 +35,10 @@ def test_the_file_parses_and_is_the_one_the_code_reads(repo_root):
 def test_protocol_has_the_shared_values():
     p = tc.PROTOCOL
     assert {"data_version", "seed", "val_fraction", "stop_metric"} <= set(p)
+    assert isinstance(p["seed"], int)
+    assert 0 < p["val_fraction"] < 1
+    assert p["stop_metric"] in ("val_mae", "val_loss")
+    assert p["data_version"] in MANIFESTS
 
 
 def test_every_model_table_resolves():
