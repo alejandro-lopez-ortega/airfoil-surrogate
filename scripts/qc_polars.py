@@ -105,7 +105,8 @@ def zigzag(a: np.ndarray, y: np.ndarray) -> tuple[float, float]:
     dropped. Since dropouts and suspected oscillation occur on the same
     polars, ignoring this would make the metric circular.
     """
-    a = np.asarray(a, float); y = np.asarray(y, float)
+    a = np.asarray(a, float)
+    y = np.asarray(y, float)
     if y.size < 3:
         return np.nan, np.nan
     h = np.diff(a)

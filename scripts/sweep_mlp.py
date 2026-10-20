@@ -64,10 +64,18 @@ import numpy as np
 import pandas as pd
 import torch
 
-from train_gbm import DATASET, TARGETS, split_train_val, git_hash
+from train_gbm import DATASET, TARGETS, git_hash, split_train_val
 from train_mlp import (
-    MLP_PARAMS, STOP_METRIC, DEVICE, Standardizer, build_mlp, to_tensor, predict,
-    evaluate, train_early_stopping, _check_history,
+    DEVICE,
+    MLP_PARAMS,
+    STOP_METRIC,
+    Standardizer,
+    _check_history,
+    build_mlp,
+    evaluate,
+    predict,
+    to_tensor,
+    train_early_stopping,
 )
 from versions import FIGS, versioned
 

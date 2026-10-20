@@ -14,11 +14,14 @@ it's a real finding either way.
  **I5.** Loop three cases, then check `ls /tmp | wc -l` before and after → 
  **EXPECT** unchanged; no leaked temp directories.
 """
-from airfoil_surrogate.xfoil import run_polar_from_dat, run_polar_naca, run_polar, AF_FILENAME
 import tempfile
 from pathlib import Path
-import numpy as np
 from typing import Any
+
+import numpy as np
+
+from airfoil_surrogate.xfoil import AF_FILENAME, run_polar, run_polar_from_dat, run_polar_naca
+
 
 def i1_garbage_input(xfoil_bin):
     """Nonsense .dat -> all rows unconverged, no exception, no hang."""
@@ -94,7 +97,9 @@ def i4_hang(xfoil_bin):
     version built its own Popen/killpg and so verified a copy of the logic
     rather than the logic itself.
     """
-    import subprocess, time, glob
+    import glob
+    import subprocess
+    import time
 
     before = set(glob.glob("/tmp/tmp*"))
     t0 = time.perf_counter()
@@ -119,7 +124,7 @@ def i4_hang(xfoil_bin):
 
 def i5_no_temp_leak(xfoil_bin):
     """Three runs -> no temp directories left behind."""
-    import glob 
+    import glob
     before = set(glob.glob("/tmp/tmp*")) #glob.glob Returns a list of matching path names.
     alphas = np.arange(0.0, 4.1, 1.0)
     for _ in range(3):

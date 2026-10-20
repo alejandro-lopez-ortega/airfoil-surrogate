@@ -197,7 +197,7 @@ def main() -> None:
     #initialize a list called lines to accumulate Mardown text for the final report
     lines = [f"# M3 {tag.upper()}, 5-fold out-of-fold\n",
              f"- commit: `{git_hash()}`",
-             f"- folds: `configs/m3_folds_v1.csv`",
+             "- folds: `configs/m3_folds_v1.csv`",
              f"- rows: {len(oof):,}, airfoils: {oof['airfoil'].nunique()}\n"]
 
     # Headline, with cd in original units alongside the log the model optimised.

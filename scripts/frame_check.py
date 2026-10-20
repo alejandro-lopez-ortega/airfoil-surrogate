@@ -77,7 +77,7 @@ for re_ in sorted(xf["re"].unique()):
     xa, xc = x["alpha"].to_numpy(), x["cl"].to_numpy()
     na, nc = n["alpha"].to_numpy(), n["nf_cl"].to_numpy()
 
-    def mismatch(slide: float) -> float:
+    def mismatch(slide: float, xa=xa, xc=xc, na=na, nc=nc) -> float:
         a = na + slide
         ok = (a >= xa.min()) & (a <= xa.max())
         if ok.sum() < 6:

@@ -45,7 +45,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from analyze_cv import lift_curve_slopes, ZIGZAG_THRESHOLD
+from analyze_cv import ZIGZAG_THRESHOLD, lift_curve_slopes
 from train_gbm import TARGETS, git_hash
 from versions import DATA_VERSION, RESULTS, versioned
 
