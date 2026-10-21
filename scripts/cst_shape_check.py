@@ -122,7 +122,8 @@ def overlay(names: list[str]) -> None:
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from fit_cst import RAW_DIR, load_coordinates           # the pipeline's own loader
+
+    from fit_cst import RAW_DIR, load_coordinates  # the pipeline's own loader
 
     g = pd.read_csv(GEOMETRY).set_index("airfoil")
     FIGS.mkdir(parents=True, exist_ok=True)

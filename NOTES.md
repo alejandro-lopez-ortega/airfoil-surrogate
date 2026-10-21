@@ -1949,3 +1949,68 @@ folds, today) · pytest and ruff in GitHub Actions: week 3.
 - CI decision: GitHub Actions runs the data-free tests in week 3; the data gates
   stay local behind a pytest marker. CI pulls from this bucket at M6, with a
   separate read-only key as a GitHub secret.
+## 2026-10-20 — M4 week 3: tests and ruff
+
+- pytest 9.1.1 and ruff 0.17.1 as dev dependencies. `tests/`: 38 data-free tests
+  (QC kernels 14, folds 6, protocol 11, torch path 7) and 7 data gates behind
+  `-m data`. `uv run pytest -m "not data"`: 38 passed, 11 s.
+- Ruff under a named rule set (E4 E7 E9 F I UP B; B905 ignored): 51 findings -> 0.
+  31 safe fixes (import order, Optional -> X | None, empty f-strings, typing ->
+  collections.abc). By hand:
+  - src/airfoil_surrogate/valley_depth.py removed: the 24 Aug prototype, never
+    imported, used np without importing it (F821 x5). qc_polars.py owns the kernel.
+  - scripts/m4w2_apply.py removed from the repo: last week's one-shot patch script.
+  - frame_check.py: the loop's arrays bound as defaults of mismatch (B023 x6);
+    output identical to results/m3_frame_check_v2.txt.
+  - train_mlp.py: the duplicate "seconds"/"best" keys in the epoch row (F601).
+  - fit_cst.py: `l` kept, noqa E741 (u/l pairs, as in the CST columns).
+  - E702 x4 split; xfoil.py preflight: `raise SystemExit(1) from None` (B904).
+  - run_cv.py: stale noqa F401 comments removed.
+- Driver preflight after the fixes: OK, N=160.
+- **`uv run pytest -m data`: 7 passed, 344 s.** Dataset check 295,326 rows; fold
+  file against the polars; CST gate CL 0.5580; linear < 1e-9; mlp_tuned five folds
+  max |diff| = 0; GBM tree counts identical, MAE within 1e-5; five bundles reload
+  to 0. The M4 claim as one command, on the development machine. Clean clone: Sat.
+- Wednesday's tests, done Tuesday: test_config (8), test_run_cv (9), test_bundles (8),
+  test_compare_oof (5). `uv run pytest -m "not data"`: 68 passed, 21 s.
+  - test_config: the TOML is the file the code reads; the frozen decisions (mlp v0,
+    mlp_tuned 1024x5 wd 1e-2, clamp via params_of) are what the file says; the old
+    names in the scripts come from it; a copy with hidden=[8] resolves to [8].
+  - test_run_cv: the factory builds each kind from its table; week-1 output names;
+    the linear baseline beats the floor and ignores val; headline arithmetic;
+    show_runs on a throwaway MLflow store.
+  - test_bundles: the saved model reloads bit-identically in a fresh interpreter;
+    loads with weights_only=True; refuses reordered features; the standardiser
+    travels in the file; check_bundles.py prints worst 0 on its own bundle.
+  - test_compare_oof: identical files 0 and exit 0; a planted 1e-3 reported, and
+    --tol decides the exit; partial runs compared on their own folds; a missing
+    row refused; --trees reports identical / DIFFERENT.
+- Ruff caught a check lost in a hand edit of test_config (an unused import was the
+  only sign). Restored, not --fixed.
+- filterwarnings: ignore DeprecationWarning from mlflow (its own SQLAlchemy calls).
+
+## 2026-10-20 (evening) — torch by group; CI green
+
+- torch out of [project] dependencies into two groups pinned to 2.13.0: cu130
+  (default, from the existing unnamed index) and cpu (explicit pytorch-cpu index),
+  declared conflicting. `uv export` before and after, comments stripped: identical.
+  CPU side resolves to torch==2.13.0+cpu, no nvidia packages.
+- .github/workflows/ci.yml: ubuntu-24.04 (named: ubuntu-latest moves to 26.04
+  during Oct-Nov 2026), actions pinned by commit (setup-uv no longer publishes
+  vN tags; @v10 failed), `uv sync --locked --no-group cu130 --group cpu`, then
+  `uv run --no-sync` for ruff and pytest -m "not data" (a plain uv run re-syncs to
+  the default groups, i.e. the cu130 wheels).
+- Pushing a workflow file needs the token's `workflow` permission; added.
+- First green run: 1 min 12 s (install 16 s, pytest 33 s), 68 passed.
+- CI checks the code, not the numbers: the data gate stays local until M6.
+## 2026-10-20 (night) — the clean clone; M4 closed
+
+- Fresh clone of m4-ci in /tmp, .dvc/config.local copied in, `uv sync`,
+  `dvc pull -r backup` (B2), `uv run pytest -vv`: 75 passed in 393 s.
+- Eighth data gate: the pulled dataset is exactly what build_dataset.py rebuilds
+  from the pulled polars, QC, geometry and folds (the 14 Oct hand check, now a
+  test). Clone rerun with it: 76 passed in ⟨T⟩.
+- README: M4 done; "From a clean clone" is now uv sync, dvc pull and the two
+  pytest commands; what the gates check; tests/ and CI in the layout; the torch
+  groups; limitation: CI checks the code, the data gates run here until M6.
+- M4 week 3 took ⟨hours⟩, Mon–Tue 3. Week 1: 7, week 2: 7. Not including Deeplearning.ai courses

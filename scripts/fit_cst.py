@@ -18,15 +18,15 @@ import argparse
 import time
 from pathlib import Path
 
+import aerosandbox as asb
 import numpy as np
 import pandas as pd
-
-import aerosandbox as asb
-from airfoil_surrogate.uiuc_io import load_dat
 from aerosandbox.geometry.airfoil.airfoil_families import (
-    get_kulfan_parameters,
     get_kulfan_coordinates,
+    get_kulfan_parameters,
 )
+
+from airfoil_surrogate.uiuc_io import load_dat
 
 N_WEIGHTS = 8          # per side -> 8 + 8 + le_weight + te_thickness = 18
 N1, N2 = 0.5, 1.0      # conventional airfoil class function; NeuralFoil's values
@@ -128,10 +128,10 @@ def fit_one(coords: np.ndarray, name: str = "af") -> dict:
 def run_gates() -> None:
     coords = load_coordinates(RAW_DIR / (GATE_AIRFOIL + ".dat"))
     row, params = fit_one(coords, GATE_AIRFOIL)
-    #u is the upper weights, l is the lower weights, both arrays of length N_WEIGHTS
-    u = np.array([row[f"u{i}"] for i in range(N_WEIGHTS)])
-    l = np.array([row[f"l{i}"] for i in range(N_WEIGHTS)])
-    print(f"symmetry   max|u + l| = {np.max(np.abs(u + l)):.2e}   (want < 1e-3)")
+    #upper is the upper weights, lower is the lower weights, both arrays of length N_WEIGHTS
+    upper = np.array([row[f"u{i}"] for i in range(N_WEIGHTS)])
+    lower = np.array([row[f"l{i}"] for i in range(N_WEIGHTS)])
+    print(f"symmetry   max|upper + lower| = {np.max(np.abs(upper + lower)):.2e}   (want < 1e-3)")
     print(f"le_weight  {row['le_weight']:+.2e}                    (want ~0)")
     print(f"te_thick   {row['te_thickness']:.5f}   vs file TE gap — compare by hand")
     print(f"fit_max_dy {row['fit_max_dy']:.2e}")

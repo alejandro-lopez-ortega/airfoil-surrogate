@@ -45,10 +45,9 @@ import argparse
 import time
 from pathlib import Path
 
+import neuralfoil as nf
 import numpy as np
 import pandas as pd
-
-import neuralfoil as nf
 
 GEOMETRY = Path("data/processed/geometry_cst18_v1.csv")
 POLARS = Path("data/processed/m2_polars_v1.csv")

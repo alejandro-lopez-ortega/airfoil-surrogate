@@ -1,11 +1,13 @@
 # airfoil-surrogate
 
+![ci](https://github.com/alejandro-lopez-ortega/airfoil-surrogate/actions/workflows/ci.yml/badge.svg)
+
 A fast surrogate for XFOIL. Given a 2-D airfoil section's shape, a Reynolds
 number and an angle of attack, it predicts the lift, drag and pitching-moment
 coefficients XFOIL would compute, in a fraction of the time. It is trained on a
 purpose-built dataset of XFOIL polars over the UIUC Airfoil Coordinate Database.
 
-**Status:** M3 complete, tag `m3` (2026-09-30). Every decision and finding is recorded, dated, in [`NOTES.md`](NOTES.md).
+**Status:** M4 complete, tag `m4` (2026-10-20). Every decision and finding is recorded, dated, in [`NOTES.md`](NOTES.md).
 
 | milestone | what | state |
 |---|---|---|
@@ -13,7 +15,7 @@ purpose-built dataset of XFOIL polars over the UIUC Airfoil Coordinate Database.
 | M1 | XFOIL driver: 20 airfoils → CSV, survives non-convergence and hangs; UIUC geometry audit | done — tag `m1` |
 | M2 | the polar dataset | done — [data card v1](docs/DATA_CARD.md) |
 | M3 | surrogate models, benchmarked | done — tag `m3`: [write-up](results/m3_summary.md), [results](results/m3_models_v2.md), [data card v2](docs/DATA_CARD_v2.md) |
-| M4 | reproducibility: a clean clone reproduces M3's metrics | in progress — data and models under DVC; parameters in `configs/train.toml`; runs recorded in MLflow; clean clone checked 14 Oct |
+| M4 | reproducibility: a clean clone reproduces M3's metrics | done — tag `m4`: data and models under DVC; parameters in `configs/train.toml`; runs recorded in MLflow; `pytest -m data` reproduces M3 from a clean clone; ruff and tests in CI |
 | M5 | serving the surrogate | planned |
 
 ---
@@ -62,9 +64,10 @@ The raw UIUC coordinates (`data/raw/`), all processed data (`data/processed/`)
 and the fitted networks (`models/`) are versioned with [DVC](https://dvc.org).
 Git tracks one small pointer file per folder, `data/raw.dvc`, `data/processed.dvc`
 and `models.dvc`, holding a hash of the folder's contents, and `dvc pull` fetches
-the files that match it. The default DVC remote is a folder on the development machine; a private Backblaze B2 bucket 
-(dvc pull -r backup) holds an off-site copy. Both need the author’s credentials, so dvc pull works 
-only for the author; a public remote is planned for M6. The other
+the files that match it. The default DVC remote is a folder on the development
+machine; a private Backblaze B2 bucket (`dvc pull -r backup`) holds an off-site
+copy. Both need the author's credentials, so `dvc pull` works only for the
+author; a public remote is planned for M6. The other
 anchors every result depends on are in git: the manifests, the fold file and the
 training configuration in `configs/`, and the results.
 
@@ -82,23 +85,27 @@ the dataset version.
 git clone https://github.com/alejandro-lopez-ortega/airfoil-surrogate.git
 cd airfoil-surrogate
 uv sync
-dvc pull                                        # data/raw, data/processed and models
-uv run scripts/build_dataset.py --check         # data v2: 295,326 rows  1609 airfoils ...
-uv run scripts/build_dataset.py --out /tmp/ds_v2.parquet
-uv run scripts/run_cv.py --model linear --out /tmp/linear.parquet
-uv run scripts/run_cv.py --model mlp_tuned --out /tmp/mlp_tuned.parquet
-uv run scripts/compare_oof.py /tmp/mlp_tuned.parquet results/m3_oof_mlp_tuned_v2.parquet --tol 0
-uv run scripts/check_bundles.py models/mlp_tuned_v2 results/m3_oof_mlp_tuned_v2.parquet
+dvc pull                        # data/raw, data/processed, models (-r backup off the dev machine)
+uv run pytest -m "not data"     # the code: 68 tests, under a minute, no data needed
+uv run pytest -m data           # the M3 numbers: 8 gates, about 6 minutes on the GPU
 ```
 
-`--out` leaves the pulled dataset and the committed predictions untouched.
-`compare_oof.py` says whether two prediction files agree; `check_bundles.py` loads
-the five pulled networks and predicts their folds without retraining. Checked
-14 Oct 2026 on the development machine: the rebuilt dataset is identical to the
-pulled one, all four models retrain to their committed predictions (the linear
-model and both MLPs exactly, row for row; the GBM to ~1e-5 in MAE with identical
-tree counts), and the pulled networks reproduce the shipped model's predictions
-exactly.
+The data gates run the scripts below, as written there, into a temporary
+folder, so the pulled data and the committed predictions are never touched. They
+check that the pulled dataset passes `build_dataset.py --check` (295,326 rows)
+and is exactly what `build_dataset.py` rebuilds from the pulled inputs; that the
+fold file matches the polars; that the CST fit reproduces NACA 0012's CL 0.5580;
+that `linear` and `mlp_tuned` retrain to their committed predictions exactly (the
+MLP to the bit, all five folds, on the GPU); that the GBM keeps its 15 tree
+counts and its MAE to 1e-5; and that the five pulled networks reload to the
+shipped model's predictions without retraining. Checked 2026-10-20 on a fresh
+clone pulled from the B2 bucket: 76 passed in 380.96s.
+
+The data-free tests (`tests/`, unmarked) cover the QC kernels, the fold file,
+the cross-validation protocol, the torch path (including the least-squares gate
+on synthetic data), the configuration, the saved-model round trip and the
+comparison script. GitHub Actions runs them and ruff on every push, with the CPU
+build of PyTorch.
 
 **M2 — the polar dataset**
 
@@ -163,20 +170,23 @@ docs/        data cards
 results/     reports, out-of-fold predictions (one file per model per version), figures
 mlflow.db    MLflow's local index of runs, with mlruns/ -- gitignored, rebuilt by rerunning
 scripts/     the pipeline, one script per step
+tests/       pytest: data-free tests, and the data gates (-m data)
+.github/     workflows/ci.yml: ruff and the data-free tests on every push
 NOTES.md     the lab notebook
 notebooks/   weekly checklists; the manual XFOIL keystroke record
 src/         airfoil_surrogate: the UIUC file reader and the XFOIL driver
 ```
 
-src/airfoil_surrogate holds the reusable code: the UIUC file reader and the XFOIL driver.
-
 ## Environment
 
 - Python 3.14, managed by uv (`uv sync`)
-- DVC 3.x for the data and the models (uv tool install dvc); MLflow 3.x for the run records
+- DVC 3.x for the data and the models (`uv tool install 'dvc[s3]'`); MLflow 3.x for the run records
+- pytest and ruff (dev dependencies); ruff's rules are named in `pyproject.toml`
 - XFOIL 6.99 on the path, for M2 only
 - LightGBM for the GBM; PyTorch with CUDA for the MLP (CPU works, slowly);
   AeroSandbox and NeuralFoil for the shape parameters and the reference
+- PyTorch is pinned in two dependency groups: `cu130` (the default, for the
+  development machine) and `cpu` (for CI: `uv sync --no-group cu130 --group cpu`)
 - Developed on an RTX 5090 under WSL2
 
 ## Known limitations
@@ -187,6 +197,9 @@ src/airfoil_surrogate holds the reusable code: the UIUC file reader and the XFOI
   machine, and its saved networks reload to the same predictions on the GPU;
   run on a CPU they differ by up to ~3e-6. LightGBM is not bit-for-bit from run
   to run; its tree counts are stable and its MAE to ~1e-5.
+- **CI checks the code, not the numbers.** The runner has no GPU and no access to
+  the data, so the data gates run on the development machine, by hand before
+  every merge, until a public DVC remote exists (M6).
 - **Hyperparameter selection** used fold 0's validation split, whose training
   side overlaps other folds' test airfoils, so it is not nested. The effect is
   far below the noise, but it is stated.

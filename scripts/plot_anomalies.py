@@ -34,9 +34,10 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+import matplotlib
 import numpy as np
 import pandas as pd
-import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_pdf import PdfPages
@@ -189,7 +190,8 @@ def plot_category(pdf: PdfPages, name: str, desc: str,
     fig.text(0.08, 0.30, f"{len(sel)} cases plotted"
              + (f", {len(controls)} controls" if len(controls) else ""),
              fontsize=10, color="0.4")
-    pdf.savefig(fig); plt.close(fig)
+    pdf.savefig(fig)
+    plt.close(fig)
 
     items = ([(s, False) for _, s in sel.iterrows()]
              + [(s, True) for _, s in controls.iterrows()])
@@ -207,14 +209,16 @@ def plot_category(pdf: PdfPages, name: str, desc: str,
             ax.axis("off")
         fig.suptitle(name, fontsize=9, color="0.5")
         fig.tight_layout(rect=[0, 0, 1, 0.97])
-        pdf.savefig(fig); plt.close(fig)
+        pdf.savefig(fig)
+        plt.close(fig)
 
 
 def _wrap(s: str, w: int) -> list[str]:
     out, line = [], ""
     for word in s.split():
         if len(line) + len(word) + 1 > w:
-            out.append(line); line = word
+            out.append(line)
+            line = word
         else:
             line = f"{line} {word}".strip()
     if line:

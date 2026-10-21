@@ -49,8 +49,9 @@ import subprocess
 import tempfile
 import time
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import numpy as np
 
@@ -683,7 +684,7 @@ if __name__ == "__main__":
             preflight(xfoil_bin, n_panels=args.n_panels)
         except RuntimeError as e:
             print(f"PREFLIGHT FAIL  N={args.n_panels}  {e}")
-            raise SystemExit(1)
+            raise SystemExit(1) from None
         print(f"preflight OK  N={args.n_panels}  {xfoil_bin}")
         raise SystemExit(0)
 

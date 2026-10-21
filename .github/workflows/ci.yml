@@ -1,0 +1,42 @@
+# The checks that need no data: ruff, and every test not marked `data`.
+#
+# What this proves: the code imports, the config parses, the protocol's own
+# assertions still fire, and the torch path reproduces least squares on a
+# synthetic frame. What it does not prove: that the M3 numbers reproduce.
+# That is `uv run pytest -m data` on a checkout with the DVC data, run by hand
+# before every merge until the runner can pull from a remote (M6).
+#
+# torch comes from the CPU index here (dependency group `cpu`), not the cu130
+# build the lock file gives the development machine: the CUDA wheels are
+# several gigabytes and the runner has no GPU to use them.
+
+name: ci
+
+# Every push, every branch: the week's branch gets checked before it is merged.
+on: [push, pull_request, workflow_dispatch]
+
+env:
+  MLFLOW_DISABLE_TELEMETRY: "true"     # mlflow 3 phones home by default; not from CI
+  MLFLOW_DISABLE_AGENT_HINT: "1"
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
+        with:
+          enable-cache: true
+
+      - name: Install (CPU torch, locked)
+        run: uv sync --locked --no-group cu130 --group cpu
+
+      # --no-sync: a plain `uv run` would re-sync to the default groups and
+      # install the cu130 torch the line above just avoided.
+      - name: ruff
+        run: uv run --no-sync ruff check
+
+      - name: pytest (data-free)
+        run: uv run --no-sync pytest -m "not data"

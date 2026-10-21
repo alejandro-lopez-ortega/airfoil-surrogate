@@ -35,13 +35,19 @@ import os
 import sys
 import time
 import traceback
-from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from airfoil_surrogate.xfoil import run_polar_from_dat, preflight, resolve_xfoil_bin, load_airfoil_profiles, N_PANELS_DEFAULT  # noqa: E402
+from airfoil_surrogate.xfoil import (  # noqa: E402
+    N_PANELS_DEFAULT,
+    load_airfoil_profiles,
+    preflight,
+    resolve_xfoil_bin,
+    run_polar_from_dat,
+)
 
 CASE_TIMEOUT_S  = 10.0   # Session L: a hang holds a worker for the full
                          # timeout at the tail of a batch, so this is a

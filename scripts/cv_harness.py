@@ -36,13 +36,13 @@ package.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional
 
 import numpy as np
 import pandas as pd
 
-from train_gbm import TARGETS, split_train_val, compute_floor
+from train_gbm import TARGETS, compute_floor, split_train_val
 
 N_FOLDS = 5
 
@@ -58,7 +58,7 @@ OOF_META = [
 Preds = dict[str, np.ndarray]
 FitPredict = Callable[
     [pd.DataFrame, pd.DataFrame, pd.DataFrame],
-    tuple[Preds, Optional[pd.DataFrame]],
+    tuple[Preds, pd.DataFrame | None],
 ]
 
 
@@ -86,7 +86,7 @@ def _check_preds(preds: Preds, n_test: int, fold: int) -> None:
 
 
 def run_fold(df: pd.DataFrame, fold: int, fit_predict: FitPredict,
-             model_dir: Optional[Path] = None) -> tuple[pd.DataFrame, Optional[pd.DataFrame]]:
+             model_dir: Path | None = None) -> tuple[pd.DataFrame, pd.DataFrame | None]:
     """Train on the other four folds, predict this one. Returns (oof, diag)."""
     test = df[df["fold"] == fold]
     trainval = df[df["fold"] != fold]
@@ -124,8 +124,8 @@ def run_fold(df: pd.DataFrame, fold: int, fit_predict: FitPredict,
 
 
 def run_cv(df: pd.DataFrame, fit_predict: FitPredict,
-           folds: Optional[list[int]] = None,
-           model_dir: Optional[Path] = None) -> tuple[pd.DataFrame, Optional[pd.DataFrame]]:
+           folds: list[int] | None = None,
+           model_dir: Path | None = None) -> tuple[pd.DataFrame, pd.DataFrame | None]:
     """All requested folds, stitched. Asserts completeness when all five ran."""
     folds = list(range(N_FOLDS)) if folds is None else sorted(folds)
     oofs, diags = [], []

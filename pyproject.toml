@@ -18,7 +18,6 @@ dependencies = [
     "pyarrow>=25.0.1",
     "scikit-learn>=1.9.1",
     "tabulate>=0.10.0",
-    "torch>=2.13.0",
 ]
 
 [project.scripts]
@@ -27,6 +26,55 @@ airfoil-surrogate = "airfoil_surrogate:main"
 [[tool.uv.index]]
 url = "https://download.pytorch.org/whl/cu130"
 
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true                 # only what names it below comes from here
+
+[tool.uv]
+default-groups = ["dev", "cu130"]           # `uv sync` installs what it did before
+conflicts = [[{ group = "cpu" }, { group = "cu130" }]]
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", group = "cpu" }]
+
 [build-system]
 requires = ["uv_build>=0.12.3,<0.13.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+    "ruff>=0.17.1",   
+]
+cu130 = ["torch==2.13.0"]
+cpu = ["torch==2.13.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["scripts", "src"]
+addopts = "-q --strict-markers"
+markers = [
+    "data: needs data/ and models/ from dvc pull; the M4 reproduction gate, local only until M6",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning:mlflow",   # mlflow's own SQLAlchemy calls; not ours to fix
+]
+
+# The rule set is named, not inherited. Ruff 0.16 moved its default from 59
+# rules to 413, so "whatever the default is" would change the gate with every
+# upgrade. These are the ones worth failing a build over:
+#   E4/E7/E9, F   pyflakes and the syntax-level pycodestyle checks (the old default)
+#   I             import order, so diffs stop reshuffling imports
+#   UP            syntax the Python version supports (Optional[x] -> x | None)
+#   B             bugbear: mutable defaults, unused loop variables, bare except
+[tool.ruff]
+line-length = 100
+src = ["src", "scripts"]          # so isort knows train_gbm, cv_harness, ... are ours
+extend-exclude = ["notebooks"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
+ignore = [
+    "B905",   # zip() without strict=: fires on every zip in the repo, says nothing
+]

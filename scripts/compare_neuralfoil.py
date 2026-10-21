@@ -40,9 +40,9 @@ def git_hash() -> str:
 def main() -> None:
     nf = pd.read_parquet(NF)
     oof = pd.read_parquet(OOF)
-    lines = [f"# NeuralFoil reference vs GBM\n",
+    lines = ["# NeuralFoil reference vs GBM\n",
              f"- commit: `{git_hash()}`",
-             f"- NeuralFoil: n_crit=9, model_size=large, same CST-18 params\n"]
+             "- NeuralFoil: n_crit=9, model_size=large, same CST-18 params\n"]
 
     # ------------------------------------------------------------------
     # 1. Anomalies. Before anything else.
@@ -58,7 +58,7 @@ def main() -> None:
         print(bad_cd.groupby("re").size().to_string())
         print(f"\nalpha range: {bad_cd['alpha'].min()} to {bad_cd['alpha'].max()}")
         print(f"confidence: median {bad_cd['nf_confidence'].median():.4f}")
-        print(f"\ntop 10 by nf_cd:")
+        print("\ntop 10 by nf_cd:")
         print(bad_cd.nlargest(10, "nf_cd")
               [["airfoil", "re", "alpha", "nf_cl", "nf_cd", "nf_confidence"]]
               .to_string(index=False))

@@ -48,18 +48,24 @@ from pathlib import Path
 
 import lightgbm as lgb
 import mlflow
-import numpy as np  # noqa: F401 -- fit_predict_linear needs it once written
+import numpy as np
 import pandas as pd
+
+from cv_harness import N_FOLDS, run_cv, summarize
+from train_config import CONFIG_PATH, MODELS, PROTOCOL, model_config
 
 # scripts/ is on sys.path when run this way.
 from train_gbm import (
-    DATASET, FEATURES, TARGETS, GBM_PARAMS, EARLY_STOPPING_ROUNDS,
+    CST_COLS,
+    DATASET,
+    EARLY_STOPPING_ROUNDS,
+    FEATURES,
+    GBM_PARAMS,
+    TARGETS,
+    compute_floor,
     git_hash,
 )
 from versions import DATA_VERSION, versioned
-from train_config import CONFIG_PATH, MODELS, PROTOCOL, model_config
-from train_gbm import CST_COLS, compute_floor  # noqa: F401 -- for fit_predict_linear
-from cv_harness import N_FOLDS, run_cv, summarize
 
 
 # ----------------------------------------------------------------------------

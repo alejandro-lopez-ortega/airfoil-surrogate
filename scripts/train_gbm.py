@@ -27,11 +27,12 @@ import lightgbm as lgb
 import numpy as np
 import pandas as pd
 
+from train_config import PROTOCOL, model_config
+
 # The dataset version and every versioned path live in versions.py. DATASET and
 # RESULTS are re-exported from here because the other scripts import them from
 # this module.
 from versions import DATA_VERSION, DATASET, RESULTS, versioned  # noqa: F401
-from train_config import PROTOCOL, model_config
 
 CST_COLS = [f"u{i}" for i in range(8)] + [f"l{i}" for i in range(8)] + \
            ["le_weight", "te_thickness"]

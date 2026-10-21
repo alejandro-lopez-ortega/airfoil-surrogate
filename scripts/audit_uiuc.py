@@ -24,6 +24,7 @@ import numpy as np
 #Import AirfoilFile
 from airfoil_surrogate.uiuc_io import AirfoilFile, iter_dat_files, load_dat
 
+
 def _count_elements(x, y):
     if len(x) < 3:
         return 0

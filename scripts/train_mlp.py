@@ -37,7 +37,6 @@ from __future__ import annotations
 import argparse
 import copy  # noqa: F401 -- train_early_stopping needs it; see the trap in its docstring
 import time
-
 from pathlib import Path
 
 import numpy as np
@@ -45,17 +44,21 @@ import pandas as pd
 import torch
 import torch.nn as nn
 
-from train_gbm import (
-    DATASET, RESULTS, FEATURES, TARGETS, SEED,
-    split_train_val, compute_floor, metrics, git_hash,
-)
 from analyze_cv import lift_curve_slopes
-
 from tail_diagnostics import tail_diagnostics
-
-
-from versions import DATA_VERSION, FIGS, versioned  # noqa: E402
 from train_config import PROTOCOL, model_config  # noqa: E402
+from train_gbm import (
+    DATASET,
+    FEATURES,
+    RESULTS,
+    SEED,
+    TARGETS,
+    compute_floor,
+    git_hash,
+    metrics,
+    split_train_val,
+)
+from versions import DATA_VERSION, FIGS, versioned  # noqa: E402
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -157,7 +160,7 @@ class Standardizer:
     """
 
     
-    def fit(self, train: pd.DataFrame) -> "Standardizer":
+    def fit(self, train: pd.DataFrame) -> Standardizer:
         self.x_mean = train[FEATURES].to_numpy(np.float64).mean(axis=0)
         self.x_std  = train[FEATURES].to_numpy(np.float64).std(axis=0)
         self.y_mean = train[TARGETS].to_numpy(np.float64).mean(axis=0)
@@ -446,7 +449,6 @@ def train_early_stopping(model: nn.Module,
         #one row per epoch log
         row = {"epoch": epoch, "train_loss": total / n_tr, **m,
                "seconds": time.perf_counter() - t0, "best": improved,               
-               "seconds": time.perf_counter() - t0, "best": improved,
                "lr": opt.param_groups[0]["lr"]}
         # per_target_mse is an array, ZIP with targets so they correspond to a name
         history.append(row)
