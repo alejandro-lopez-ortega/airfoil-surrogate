@@ -2003,3 +2003,14 @@ folds, today) · pytest and ruff in GitHub Actions: week 3.
 - Pushing a workflow file needs the token's `workflow` permission; added.
 - First green run: 1 min 12 s (install 16 s, pytest 33 s), 68 passed.
 - CI checks the code, not the numbers: the data gate stays local until M6.
+## 2026-10-20 (night) — the clean clone; M4 closed
+
+- Fresh clone of m4-ci in /tmp, .dvc/config.local copied in, `uv sync`,
+  `dvc pull -r backup` (B2), `uv run pytest -vv`: 75 passed in 393 s.
+- Eighth data gate: the pulled dataset is exactly what build_dataset.py rebuilds
+  from the pulled polars, QC, geometry and folds (the 14 Oct hand check, now a
+  test). Clone rerun with it: 76 passed in ⟨T⟩.
+- README: M4 done; "From a clean clone" is now uv sync, dvc pull and the two
+  pytest commands; what the gates check; tests/ and CI in the layout; the torch
+  groups; limitation: CI checks the code, the data gates run here until M6.
+- M4 week 3 took ⟨hours⟩, Mon–Tue 3. Week 1: 7, week 2: 7. Not including Deeplearning.ai courses
