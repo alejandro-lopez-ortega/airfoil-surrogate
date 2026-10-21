@@ -80,6 +80,14 @@ def test_dataset_rebuild_check():
     r = _run("scripts/build_dataset.py", "--check")
     assert f"{N_ROWS:,} rows" in r.stdout, r.stdout[-800:]
 
+def test_dataset_rebuilds_identically(tmp_path):
+    """The pulled dataset is exactly what build_dataset.py makes from the pulled
+    polars, QC, geometry and fold files. Checked by hand 14 Oct; now a gate."""
+    _need(ROOT / DATASET, ROOT / "data/processed/m2_polars_v1.csv")
+    out = tmp_path / "dataset.parquet"
+    _run("scripts/build_dataset.py", "--out", str(out))
+    pd.testing.assert_frame_equal(pd.read_parquet(out), pd.read_parquet(ROOT / DATASET))
+
 
 def test_fold_file_covers_the_polars():
     _need(ROOT / "data/processed/m2_polars_v1.csv")
