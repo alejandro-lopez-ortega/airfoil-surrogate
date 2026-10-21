@@ -1989,3 +1989,17 @@ folds, today) · pytest and ruff in GitHub Actions: week 3.
   only sign). Restored, not --fixed.
 - filterwarnings: ignore DeprecationWarning from mlflow (its own SQLAlchemy calls).
 
+## 2026-10-20 (evening) — torch by group; CI green
+
+- torch out of [project] dependencies into two groups pinned to 2.13.0: cu130
+  (default, from the existing unnamed index) and cpu (explicit pytorch-cpu index),
+  declared conflicting. `uv export` before and after, comments stripped: identical.
+  CPU side resolves to torch==2.13.0+cpu, no nvidia packages.
+- .github/workflows/ci.yml: ubuntu-24.04 (named: ubuntu-latest moves to 26.04
+  during Oct-Nov 2026), actions pinned by commit (setup-uv no longer publishes
+  vN tags; @v10 failed), `uv sync --locked --no-group cu130 --group cpu`, then
+  `uv run --no-sync` for ruff and pytest -m "not data" (a plain uv run re-syncs to
+  the default groups, i.e. the cu130 wheels).
+- Pushing a workflow file needs the token's `workflow` permission; added.
+- First green run: 1 min 12 s (install 16 s, pytest 33 s), 68 passed.
+- CI checks the code, not the numbers: the data gate stays local until M6.

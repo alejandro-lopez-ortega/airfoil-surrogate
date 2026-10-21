@@ -1,5 +1,7 @@
 # airfoil-surrogate
 
+![ci](https://github.com/alejandro-lopez-ortega/airfoil-surrogate/actions/workflows/ci.yml/badge.svg)
+
 A fast surrogate for XFOIL. Given a 2-D airfoil section's shape, a Reynolds
 number and an angle of attack, it predicts the lift, drag and pitching-moment
 coefficients XFOIL would compute, in a fraction of the time. It is trained on a
