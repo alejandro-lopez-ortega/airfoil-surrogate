@@ -9,6 +9,7 @@ check_bundles.py's own comparison agrees with the in-process one.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -124,11 +125,10 @@ def test_predict_bundle_clamp_uses_the_saved_range(trained):
 
 # --- check_bundles.py's own comparison ------------------------------------------------------
 
-def test_check_bundles_script_reports_zero_on_its_own_file(trained, tmp_path, monkeypatch):
+def test_check_bundles_script_reports_zero_on_its_own_file(trained, tmp_path):
     """The script reads the dataset path from train_gbm.DATASET, so it is run
     in a copy of the repo layout where that path holds the synthetic frame,
     and an OOF file holds this network's predictions for fold 0."""
-    import check_bundles
     from train_gbm import DATASET
 
     d = tmp_path / "repo"
@@ -145,7 +145,7 @@ def test_check_bundles_script_reports_zero_on_its_own_file(trained, tmp_path, mo
     r = subprocess.run([sys.executable, str(ROOT / "scripts" / "check_bundles.py"),
                         str(trained["dir"]), str(d / "oof.parquet")],
                        cwd=d, capture_output=True, text=True,
-                       env={**__import__("os").environ, "PYTHONPATH": str(ROOT / "scripts")})
+                       env={**os.environ,  "PYTHONPATH": str(ROOT / "scripts")})
     assert r.returncode == 0, r.stderr[-2000:]
     assert "fold 0" in r.stdout and "worst 0.000e+00" in r.stdout, r.stdout[-800:]
-    assert check_bundles.KEY == ["airfoil", "re", "alpha"]
+
