@@ -14,12 +14,14 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+#if torch can't be imported the whole file is skipped rather than failing
 torch = pytest.importorskip("torch")
 
 import cv_harness as cvh  # noqa: E402
 import train_mlp as tm  # noqa: E402
 from train_gbm import FEATURES, TARGETS, split_train_val  # noqa: E402
 
+#small network for testing
 TINY = dict(hidden=[16, 16], lr=3e-3, weight_decay=0.0, batch_size=256,
             max_epochs=60, patience=5)
 

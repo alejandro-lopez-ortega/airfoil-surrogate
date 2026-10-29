@@ -2014,3 +2014,153 @@ folds, today) · pytest and ruff in GitHub Actions: week 3.
   pytest commands; what the gates check; tests/ and CI in the layout; the torch
   groups; limitation: CI checks the code, the data gates run here until M6.
 - M4 week 3 took ⟨hours⟩, Mon–Tue 3. Week 1: 7, week 2: 7. Not including Deeplearning.ai courses
+
+## 2026-10-26 — M5 week 1, Monday: decisions; features, bundle and geometry into the package
+
+Branch `m5-package`. Mon–Wed of the week's plan done in one evening. Checklist:
+`claude/M5_week1_checklist.md`.
+
+### Decisions, confirmed before any code
+
+1. **Served model: the mean of the five fold networks**, with their spread (std over
+   members) returned per row. Documented error stays the members' five-fold OOF number:
+   each network's error on airfoils it never saw. The mean's own error cannot be measured
+   on this corpus, since every airfoil trained four of the five. `members=[0]` is the
+   one-line fallback.
+2. **Four modules, torch and numpy at the core:** `features`, `bundle`, `geometry`,
+   `surrogate`. The package never reads `configs/`, never imports `scripts/`, LightGBM or
+   MLflow. Rule for what moves: a function moves when the serving path calls it.
+   `split_train_val`, `compute_floor`, `git_hash`, `train_config`, `versions` stay in `scripts/`.
+3. **Scripts keep their names:** everything moved is re-exported, so no script or test changed.
+4. **Refuse α and Re outside the training grid; never refuse geometry.** Odd shapes get
+   an answer plus diagnostics (rotation, fit quality, max |weight| > 2, pinned TE,
+   out-of-range outputs). No clamp. α from the chord line.
+   *Mine:* undecided at first. The aim is a confidence metric that drops in extrapolation
+   rather than a refusal. For now refusing is right, because this week's question is
+   portability. The ranges live in one place (`features.py`), so the refusal becomes a
+   flag when the confidence signal arrives; the member spread is its first candidate (week 3).
+5. **The package defaults to the CPU**, so the same input gives the same answer on any
+   machine. Training scripts pass `DEVICE`.
+6. **Tolerances:** 0 on the GPU, 1e-5 on the CPU.
+
+### Guesses, before any number exists
+
+| | mine | Claude's |
+|---|---|---|
+| 1. one 41-α polar, 5 members, CPU, warm, from coordinates | < 10 ms | 10–40 ms (CST fit 1–5 ms of it) |
+| 2. worst cl difference, CPU path vs committed GPU predictions | < 5e-6 | ≤ 3e-6 |
+| 3. check_serving.py, all 1,609 airfoils, GPU | 60–90 s | ~2 min |
+
+Claude's CST share in #1 already looks pessimistic: `fit_cst.py` does 1,628 fits in
+~1 s, about 0.6 ms each.
+
+### features.py
+
+- `CST_COLS`, `FEATURES`, `TARGETS`, `ALPHA_RANGE` (−5, 15), `RE_RANGE` (1e5, 1e7).
+  `train_gbm.py` imports and re-exports the three lists.
+- Gates: 68 passed, ruff clean. The package imports from `/tmp`: `20 3`. The scripts
+  can't, because `train_config` opens `configs/train.toml` relative to the working
+  directory. That is what a container would hit.
+
+### bundle.py
+
+- Moved from `train_mlp.py`: `Standardizer`, `build_mlp`, `predict`, `save_bundle`,
+  `load_bundle`, `predict_bundle`. Three changes: `data_version` and `commit` are
+  keyword arguments of `save_bundle`; `load_bundle` / `predict_bundle` default to
+  `"cpu"` and accept a string. `train_mlp.py` keeps thin wrappers with the old
+  signatures and `DEVICE` as default; `DEVICE` and `to_tensor` stay there.
+- **Found on review:** `predict` lost `@torch.no_grad()` in the move. Without it,
+  `.numpy()` raises on a tensor that requires grad, so every prediction would have
+  failed. Restored before the first run.
+- Gates: 68 passed, ruff clean. `check_bundles.py`, GPU: worst 0.000e+00, all five folds.
+- **CPU, all five folds** (14 Oct measured fold 0 only):
+
+  | fold | cl | log10_cd | cm |
+  |---|---|---|---|
+  | 0 | 2.742e-06 | 2.265e-06 | 3.874e-07 |
+  | 1 | 3.099e-06 | 2.146e-06 | 7.749e-07 |
+  | 2 | 2.623e-06 | 2.265e-06 | 4.172e-07 |
+  | 3 | 3.934e-06 | 2.027e-06 | 4.619e-07 |
+  | 4 | 4.768e-06 | 2.265e-06 | 3.129e-07 |
+
+  Worst 4.768e-06 (cl, fold 4). Fold 0 was the smallest of the five. The 1e-5 tolerance
+  stands, with ~2× margin rather than the 4× assumed. Claude's guess #2 (≤ 3e-6) is
+  already beaten by the networks alone; mine (< 5e-6) is still alive.
+- Package loads a bundle from `/tmp` with lightgbm and mlflow not imported: both False.
+
+### geometry.py
+
+- Moved from `fit_cst.py`: `N_WEIGHTS`, `N1`, `N2`, `load_coordinates`, `surface_split`,
+  `fit_residual`, and `fit_one` renamed `fit_cst18` (return annotation fixed to
+  `tuple[dict, dict]`). Paths, `run_gates` and `main` stay in `fit_cst.py`, which
+  imports `N_WEIGHTS`, `fit_cst18`, `load_coordinates` and keeps `fit_one = fit_cst18`.
+  Only `cst_shape_check.py` imports from `fit_cst` (`RAW_DIR`, `load_coordinates`), so
+  no `noqa` needed.
+- **Found on review:** a missing `)` in the clip line, and `Path` used but not imported.
+  `load_coordinates` now does `path = Path(path)`, so it takes a string too, as the
+  API will pass.
+- Gates: ruff 7 fixes (unused imports, ordering), clean; 68 passed in 23.6 s.
+  `fit_cst.py --gates` identical to Session B: symmetry 4.02e-15, le_weight −8.45e-16,
+  te_thick 0.00255, fit_max_dy 1.21e-04, CL 0.5580043715896486.
+- **Full refit through the package = `geometry_cst18_v1.csv`, 1,628 rows, check_exact.**
+  1.0 s for 1,628 fits. Every input the networks were trained on comes out of the
+  package bit for bit.
+
+### Next
+
+Thursday's step, `surrogate.py` (the five networks as one object, `predict_polar`, the
+first polar on n0012), moves to Tuesday. Wednesday is now slack. The README sentence for
+decision 1 is still to write (Friday).
+
+Hours today: ⟨2⟩
+
+### 2026-10-27 surrogate.py — first polar
+
+- n0012 (fold 1), Re 1e6, member 1, GPU: 40 rows, max |Δ| cl 1.43e-6, log10_cd 7.15e-7,
+  cm 9.69e-8. Not 0. Diagnosis:
+  - A: serving features vs dataset features 8.3e-17 (one float64 ulp, likely the CSV
+    round trip in the dataset build; Gate 3b compared CSV to CSV and couldn't see it).
+    Gone after the float32 cast.
+  - B1: the dataset's own 40 rows as one batch, same member: identical digits to the
+    serving path. B2: the whole fold as one batch: exactly 0.
+  - So: batch shape. cuBLAS sums a 40-row matmul in a different order than a 59k-row
+    one. predict_members == predict_bundle for the same batch.
+- Decision 6 revised: the serving path is held to 1e-5 on both devices; check_bundles
+  (whole-fold batches) stays exact on the GPU. check_serving also checks the float32
+  features bit for bit, so the tolerance only covers arithmetic order.
+- Diagnostics for n0012: rotation −0.0, fit_max_dy 1.21e-4, TE not pinned,
+  max |weight| 0.174, no flag.
+- Gate 4b, CPU, same 40 rows: cl 1.43e-6, log10_cd 7.15e-7, cm 8.94e-8 (cl and log10_cd
+  identical to the GPU 40-row batch).
+- Timing, CPU, 16 threads, warm, n0012 at Re 1e6, 41 α: CST fit 0.25 ms; one member 2.54 ms;
+  five members (served) 8.41 ms. ~1.5 ms per network, ~0.8 ms fixed. XFOIL median sweep
+  ~840 ms → ~100× per polar (week 3 measures it properly).
+- Guess #1: mine < 10 ms ✓, Claude's 10–40 ms ✗ (and 1–5 ms for the fit ✗, 0.25 ms).
+  Guess #2 on n0012: both ✓; all airfoils on Friday.
+
+###2026-10-27 session 2 check_serving.py — every airfoil through the package 
+- For each (airfoil, Re): .dat → fit_cst18 → the member that never saw it → polar, vs
+  committed OOF. Inputs checked exact in float32; outputs within 1e-5.
+- GPU: 1,609 airfoils, 295,326 rows, 28.7 s. Inputs: 0 groups differ. Worst cl 4.292e-6,
+  log10_cd 2.265e-6, cm 7.451e-7.
+- CPU: 41.1 s. Inputs: 0. Worst cl 4.768e-6, log10_cd 2.265e-6, cm 7.749e-7: identical
+  to check_bundles --device cpu. On the CPU a row's result doesn't depend on its batch,
+  so the serving path adds nothing; on the GPU, batch shape is what moves the digits.
+- Guess #2: mine < 5e-6 ✓; Claude's ≤ 3e-6 ✗. Guess #3: 28.7 s; mine 60–90 s ✗,
+  Claude's ~2 min ✗ (mine closer). All three guesses to me.
+- Total time today 90 min
+## 2026-10-28 — M5 week 1: the tests; the data gate with serving in it
+
+- Four new test files (no existing test edited): test_features (3), test_geometry (10),
+  test_surrogate (15), test_serving_gate (2, marker data). Written against the package
+  as it is; each of this week's bugs, planted back in, fails a test: predict without
+  no_grad, NaN alpha, every member on fold 0's standardiser, a gap in the fold names,
+  load_coordinates given a str. y_range without .cpu() fails only on a GPU, so that test
+  is GPU-only (skips in CI).
+- Sign of norm_rotation_deg, now a test: lifting the TE by +θ (nose down) reads −θ, so
+  positive = the file's section is pitched nose-up (stcyr234 +3.67°).
+- `pytest -m "not data"`: 96 passed in 20.9 s. `pytest -m data`: 10 passed in 334.8 s
+  (8 M4 gates + dataset grid = ALPHA_RANGE/RE_RANGE + check_serving, all 1,609 airfoils).
+- The week's definition of done, met Wednesday.
+
+Hours today: ⟨1⟩
