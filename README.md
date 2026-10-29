@@ -16,7 +16,7 @@ purpose-built dataset of XFOIL polars over the UIUC Airfoil Coordinate Database.
 | M2 | the polar dataset | done — [data card v1](docs/DATA_CARD.md) |
 | M3 | surrogate models, benchmarked | done — tag `m3`: [write-up](results/m3_summary.md), [results](results/m3_models_v2.md), [data card v2](docs/DATA_CARD_v2.md) |
 | M4 | reproducibility: a clean clone reproduces M3's metrics | done — tag `m4`: data and models under DVC; parameters in `configs/train.toml`; runs recorded in MLflow; `pytest -m data` reproduces M3 from a clean clone; ruff and tests in CI |
-| M5 | serving the surrogate | planned |
+| M5 | serving the surrogate | in progress — the serving path as a package (airfoil_surrogate.surrogate.predict_polar); API, container, UI and deployment to follow |
 
 ---
 
@@ -33,9 +33,13 @@ splits by Reynolds number: [`results/m3_models_v2.md`](results/m3_models_v2.md).
 | linear — floor + a shift linear in the shape (thin-airfoil theory) | 0.085 | 0.00592 | 0.0132 |
 | GBM (LightGBM, untuned) | 0.061 | 0.00330 | 0.0106 |
 | MLP, untuned (256 × 3) | 0.040 | 0.00250 | 0.0054 |
-| **MLP, tuned (1024 × 5)** — the shipped model | **0.034** | **0.00191** | **0.0045** |
+| **MLP, tuned (1024 × 5)** — the served model's five networks | **0.034** | **0.00191** | **0.0045** |
 | NeuralFoil `large` — reference, not a contest | 0.033 | 0.00190 | 0.0049 |
-
+- **What is served:** the average of the five fold networks, with their spread
+  returned beside each prediction. The numbers above are each network's error on
+  airfoils it never saw. The average is expected to do at least as well, but that
+  can't be measured on this corpus: every UIUC airfoil was in the training set of
+  four of the five, so a demo on a UIUC section will look better than these numbers.
 - The tuned MLP beats the GBM in every fold. Its hyperparameters were chosen
   on validation data only: a 30-run sweep, recorded in
   `results/m3_mlp_sweep_v2.csv`. The GBM was never tuned, so MLP-untuned vs
@@ -45,7 +49,9 @@ splits by Reynolds number: [`results/m3_models_v2.md`](results/m3_models_v2.md).
 - **Known failure modes, open work:** flexible models extrapolate badly on rare
     shapes (`fx62k153`) and in rare flow regimes (`goe531` at Re 1×10⁵), and a few
     rotated sections carry a ~3° α-frame mismatch between the shape inputs and the
-    labels (`stcyr234`), to be fixed after M4. The shipped model has no output clamp;
+    labels (`stcyr234`). The served model measures α from the chord line and reports
+    the file's rotation (`norm_rotation_deg`, positive = nose-up); relabelling the
+    training data is open work. The served model has no output clamp;
     a confidence signal is the next question. Details: the
     [M3 write-up](results/m3_summary.md), §3.4–3.5.
 
@@ -86,8 +92,9 @@ git clone https://github.com/alejandro-lopez-ortega/airfoil-surrogate.git
 cd airfoil-surrogate
 uv sync
 dvc pull                        # data/raw, data/processed, models (-r backup off the dev machine)
-uv run pytest -m "not data"     # the code: 68 tests, under a minute, no data needed
-uv run pytest -m data           # the M3 numbers: 8 gates, about 6 minutes on the GPU
+uv run pytest -m "not data"     # the code: 96 tests, under a minute, no data needed
+uv run pytest -m data           # the M3 numbers and the serving path: 10 gates, about 6 minutes on the GPU
+uv run scripts/check_serving.py models/mlp_tuned_v2 results/m3_oof_mlp_tuned_v2.parquet   # the serving path reproduces M3 from the .dat files
 ```
 
 The data gates run the scripts below, as written there, into a temporary
@@ -97,9 +104,13 @@ and is exactly what `build_dataset.py` rebuilds from the pulled inputs; that the
 fold file matches the polars; that the CST fit reproduces NACA 0012's CL 0.5580;
 that `linear` and `mlp_tuned` retrain to their committed predictions exactly (the
 MLP to the bit, all five folds, on the GPU); that the GBM keeps its 15 tree
-counts and its MAE to 1e-5; and that the five pulled networks reload to the
-shipped model's predictions without retraining. Checked 2026-10-20 on a fresh
-clone pulled from the B2 bucket: 76 passed in 380.96s.
+counts and its MAE to 1e-5; that the five pulled networks reload to the
+shipped model's predictions without retraining; that the dataset's α and Re
+grid is the range the serving path accepts; and that the serving path, starting
+from each airfoil's `.dat` file, rebuilds the same float32 inputs bit for bit and
+reproduces every committed prediction within 1e-5. Checked 2026-10-20 on a fresh
+clone pulled from the B2 bucket: 76 passed in 380.96s. With the serving gates,
+2026-10-28 on the development machine: `pytest -m data` 10 passed in 334.76s.
 
 The data-free tests (`tests/`, unmarked) cover the QC kernels, the fold file,
 the cross-validation protocol, the torch path (including the least-squares gate
@@ -174,7 +185,7 @@ tests/       pytest: data-free tests, and the data gates (-m data)
 .github/     workflows/ci.yml: ruff and the data-free tests on every push
 NOTES.md     the lab notebook
 notebooks/   weekly checklists; the manual XFOIL keystroke record
-src/         airfoil_surrogate: the UIUC file reader and the XFOIL driver
+src/         airfoil_surrogate: features (the column contract), bundle (the saved model), geometry (coordinates → CST-18), surrogate (the served model, predict_polar); uiuc_io and xfoil from M1–M2
 ```
 
 ## Environment
