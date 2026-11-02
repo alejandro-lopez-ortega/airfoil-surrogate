@@ -52,7 +52,7 @@ def main() -> None:
     ap.add_argument("--tol", type=float, default=1e-5)
     args = ap.parse_args()
 
-    names = [ln.strip() for ln in MANIFEST.read_text().splitlines()
+    names = [ln.strip().removesuffix(".dat") for ln in MANIFEST.read_text().splitlines()
              if ln.strip() and not ln.startswith("#")]
     names = names[:: max(1, len(names) // args.n)][: args.n]
 
