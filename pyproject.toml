@@ -7,18 +7,11 @@ authors = [
     { name = "alejandro-lopez-ortega", email = "alopezor@protonmail.com" }
 ]
 requires-python = ">=3.14"
-dependencies = [
+dependencies = [                 # what airfoil_surrogate imports, and the server that runs it
     "aerosandbox>=4.2.8",
     "fastapi>=0.143.1",
-    "lightgbm>=4.7.0",
-    "matplotlib>=3.11.1",
-    "mlflow>=3.17.1",
-    "neuralfoil>=0.3.3",
     "numpy>=2.4.4",
     "pandas>=3.0.5",
-    "pyarrow>=25.0.1",
-    "scikit-learn>=1.9.1",
-    "tabulate>=0.10.0",
     "uvicorn>=0.54.0",
 ]
 
@@ -34,7 +27,7 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true                 # only what names it below comes from here
 
 [tool.uv]
-default-groups = ["dev", "cu130"]           # `uv sync` installs what it did before
+default-groups = ["dev", "cu130", "train"]   # `uv sync` installs what it did before
 conflicts = [[{ group = "cpu" }, { group = "cu130" }]]
 
 [tool.uv.sources]
@@ -52,6 +45,15 @@ dev = [
 ]
 cu130 = ["torch==2.13.0"]
 cpu = ["torch==2.13.0"]
+train = [                        # the pipeline: training, tracking, figures, the NeuralFoil reference
+    "lightgbm>=4.7.0",
+    "matplotlib>=3.11.1",
+    "mlflow>=3.17.1",
+    "neuralfoil>=0.3.3",
+    "pyarrow>=25.0.1",
+    "scikit-learn>=1.9.1",
+    "tabulate>=0.10.0",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
