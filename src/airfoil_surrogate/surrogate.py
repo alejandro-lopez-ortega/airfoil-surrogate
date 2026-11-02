@@ -15,7 +15,14 @@ import pandas as pd
 import torch
 
 from airfoil_surrogate.bundle import load_bundle, predict
-from airfoil_surrogate.features import ALPHA_RANGE, CST_COLS, FEATURES, RE_RANGE, TARGETS
+from airfoil_surrogate.features import (
+    ALPHA_RANGE,
+    CST_COLS,
+    FEATURES,
+    RE_RANGE,
+    TARGETS,
+    OutsideTrainingGrid,
+)
 from airfoil_surrogate.geometry import fit_cst18
 
 
@@ -111,9 +118,9 @@ def predict_polar(surrogate: Surrogate, coords, re: float, alphas, *,
     lo, hi = ALPHA_RANGE
     bad = alphas[~np.isfinite(alphas) | (alphas < lo) | (alphas > hi)]
     if bad.size:
-        raise ValueError(f"alpha {bad.tolist()} outside {ALPHA_RANGE} degrees")
+        raise OutsideTrainingGrid(f"alpha {bad.tolist()} outside {ALPHA_RANGE} degrees")
     if not (np.isfinite(re) and RE_RANGE[0] <= re <= RE_RANGE[1]):
-        raise ValueError(f"Re {re} outside {RE_RANGE}")
+        raise OutsideTrainingGrid(f"Re {re} outside {RE_RANGE}")
 
     row, _ = fit_cst18(np.asarray(coords, dtype=np.float64), name)
     mean, spread = surrogate.predict(features_frame(row, re, alphas), members)
