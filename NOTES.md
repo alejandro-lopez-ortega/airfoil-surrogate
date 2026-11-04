@@ -2249,3 +2249,63 @@ Running total for M5: mine 5 of 6, Claude's 1 of 6.
 - Fri: README (a _Serving_ block, layout, environment, the limitation: unauthenticated and unthrottled); this entry tidied; merge; CI green on `main`.
 
 Hours today: ~2 (14:00–15:55).
+
+## 2026-11-04 — M5 week 2, Wednesday: the tests in the image, its size, its start-up; week closed
+
+### The tests inside the build
+
+- First `docker build --target test` stopped at collection (pytest exit 4): `OSError: libgomp.so.1`. LightGBM's wheel needs the system's OpenMP runtime, which `python:3.14-slim` doesn't have. Fixed with `apt-get install libgomp1` in the test stage only. The runtime image has no LightGBM (decision 3), so it never needed the library; torch brings its own copy inside its wheel.
+- **GATE 4a: 111 passed, 1 skipped, 10 deselected in 17.73s, inside the build.** The skip is the GPU-only test, as in CI. No test needed git or a file kept out by `.dockerignore`. A failing test now fails the build.
+
+### Where the 1.8 GB goes
+
+`du -sm` inside the image, MiB:
+
+|package|MiB|Claude's 1 Nov estimate|
+|---|---|---|
+|torch (CPU build)|757|~450|
+|casadi|221|~250|
+|scipy + scipy.libs|139|~110|
+|sympy (a torch dependency)|77|not counted|
+|pandas|74||
+|numpy + numpy.libs|70|~130 with pandas|
+|matplotlib + fontTools|65|~60|
+|~35 other packages|~126|~50|
+|**.venv total**|**1,529**||
+|models|81 (= 84.5 MB)||
+|Python itself, `/usr/local`|39||
+
+- Claude's 0.5 GB miss on guess 1 is torch (+300) and sympy (+77). torch is half the environment.
+- Two levers for after M5, both parked:
+    1. A numpy CST fit drops what aerosandbox brings: casadi, scipy and matplotlib, ~425 MiB. Gates: `identical 1628` and `check_serving.py`'s bit-for-bit inputs.
+    2. A numpy forward pass drops torch and sympy, ~830 MiB. The served network is 5 Linear layers plus SiLU, a few lines of numpy. It loses bit-identity with training (different summation order), so its gate would be `check_serving.py` at 1e-5, not 0.
+
+### The cold start, split
+
+Second runs, files cached. `-X importtime` itself slows imports, so only the comparison counts:
+
+||container|host|
+|---|---|---|
+|`docker run --rm image true`: Docker's own start|0.45 s (0.63 s on the first run)|—|
+|`import airfoil_surrogate.api`, total|1.60 s|1.25 s|
+|of which torch|0.82 s|0.64 s|
+|of which aerosandbox|0.29 s|0.27 s|
+
+- The container's extra ~1.1 s when warm (2.57 s vs 1.48 s): Docker's start ~0.45 s, slower imports ~0.35 s, the last ~0.3 s unaccounted (loading the networks, uvicorn, run-to-run noise).
+- **The smaller CPU torch does not import faster**: 0.82 s against 0.64 s for the CUDA build on the host. Guess 2's argument, mine and Claude's, was wrong. The CUDA build loads its NVIDIA libraries only when CUDA is first used, so its size costs little at import; and every import in the container goes through Docker's layered filesystem, ~25 % slower here overall. Cold, it goes the other way (torch 1.57 s on the host, 1.34 s in the container): reading the CUDA build's large main library from disk dominates when nothing is cached.
+
+### README
+
+`m5w2_readme.py`, ten checked text replacements: status line; M5 row; test count 96 → 112; a _Serving_ block (uvicorn, `check_api.py`, `docker build` with the two labels, `docker run`, `--target test`, and a paragraph with the gate's numbers); what the data-free tests cover; `api` and the Dockerfile in the layout; the `train` group, httpx2 and Docker under Environment; the API as unauthenticated and unthrottled under Known limitations.
+
+### M5 week 2 closed, Wednesday 4 Nov
+
+**Done:** the served model answers over HTTP (`POST /polar`, `GET /health`) and from a Docker image holding only the package, the CPU torch and the five networks. The image reproduces the package's polars exactly (worst 0.000e+00, 25 airfoils) and runs the data-free tests during its build (111 passed, 1 skipped). The serving package's dependencies are separated from the pipeline's (`train` group): 47 packages in the image against 135 on the dev machine.
+
+**Numbers:** image 1.8 GB unpacked, 600 MB compressed; first build ~1.5 min. Round trip 18.8 ms on the host, 19.3 ms from the container; cold start 1.48 s on the host, 2.6 s (warm) / 4.7 s (cold) from the container. Over HTTP a polar is ~45× faster than XFOIL's sweep; through the package, ~100×.
+
+**Guesses this week:** 1 (size) and 3 (round trip) mine; 2 (cold start) neither. M5 so far: mine 5 of 6, Claude's 1 of 6.
+
+**Into week 3:** Gradio on the API; the benchmark against XFOIL, which must say whether it measures the package or the API, and fix the thread count; the member spread as a confidence signal, measured.
+
+Hours: Mon ~2, Wed ~0.5 ⟨adjust⟩. Week total ~2.5 against ~7 budgeted.
