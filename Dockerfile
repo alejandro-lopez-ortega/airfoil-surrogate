@@ -42,6 +42,10 @@ ENV PATH="/app/.venv/bin:$PATH"
 # the scripts, because the suite covers the scripts too; none of that reaches
 # the runtime stage below.
 FROM base AS test
+# LightGBM's wheel needs the system's OpenMP runtime, which the slim base lacks.
+# Only this stage needs it: the runtime image has no LightGBM (decision 3).
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-default-groups --group cpu --group dev --group train
 COPY configs/ configs/
