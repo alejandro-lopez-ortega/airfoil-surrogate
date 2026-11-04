@@ -2164,3 +2164,148 @@ Hours today: ⟨2⟩
 - The week's definition of done, met Wednesday.
 
 Hours today: ⟨1⟩
+
+## 2026-11-02 — M5 week 2, Monday: the API, the `train` group, the image (Mon–Wed in one session)
+
+Branch `m5-api`. Checklist: `claude/M5_week2_checklist.md`. The week's gate passed on Monday.
+
+### Decisions, confirmed before any code
+
+1. **aerosandbox stays in the image.** A numpy CST fit is parked until after M5, gated on `identical 1628` and `check_serving.py`'s bit-for-bit inputs.
+2. **Models by `COPY` from a local `dvc pull`.** Two labels record the git commit and `models.dvc`'s md5, so `docker inspect` says what the image was built from.
+3. **A `train` dependency group.** `[project]` = what the serving package imports; the rest of the pipeline goes to `train`, which joins the default groups so `uv sync` and CI are unchanged.
+4. **One endpoint and a health check.** `POST /polar` (JSON coordinates, `re`, optional `alphas`, cosmetic `name`) and `GET /health`. pydantic checks the shape of the request; `predict_polar` checks the ranges and refuses with `OutsideTrainingGrid`, which the API returns as a 422 with the same words. A section that can't be fitted is also a 422, never a 500. No `members` field.
+5. **A plain `def` endpoint, on the CPU.** FastAPI runs it in a worker thread; the thread count is left alone until week 3's benchmark.
+6. **One Dockerfile: three layers, two stages.** `python:3.14-slim` with uv pinned to 0.12.3; layers in the order dependencies → package → models; a `test` stage that runs pytest during the build, and a `runtime` stage without it.
+
+### Guesses, before any number, scored
+
+||mine|Claude's|measured|
+|---|---|---|---|
+|1. image size, unpacked|2.2 GB, summed from base + models + site-packages ✓ closer|1.3 GB ✗|**1.8 GB**|
+|2. cold start, `docker run` → first `/health` 200|< 2 s (host 1.48 s) ✗|4 s, written before the host number|**4.7 s cold, 2.6 s warm**|
+|3. `POST /polar` round trip, 41 α, warm, host|~18 ms (8.4 compute + ~10 HTTP/JSON) ✓|12–20 ms ✓|**18.8 ms**|
+
+Running total for M5: mine 5 of 6, Claude's 1 of 6.
+
+### Docker
+
+- Not installed. Installed Docker Engine from Ubuntu's own packages: `docker.io` plus `docker-buildx`, which provides BuildKit, needed for the Dockerfile's `RUN --mount`. Not the snap (sandboxed, BuildKit issues), not podman-docker (a different engine behind the docker command), not Docker Desktop (heavier). ⟨docker Docker version 29.1.3, build 29.1.3-0ubuntu4.1⟩.
+- systemd was already on. `sudo systemctl enable --now docker`, then added myself to the `docker` group. `newgrp` doesn't exist on this Ubuntu; `wsl --shutdown` and reopening applied the group, and showed that Docker starts with WSL on its own.
+- `hello-world`, `docker buildx version` and `python:3.14-slim` all OK.
+
+### The API on the host
+
+- uv 0.12.3. `uv add fastapi uvicorn` → fastapi 0.143.1, uvicorn 0.54.0. Dev dependency: httpx2 2.3.0, not httpx: Starlette's TestClient warns that httpx is deprecated and supports httpx2 since Starlette 1.2.0.
+- `OutsideTrainingGrid(ValueError)` added to `features.py`; `predict_polar` raises it for α and Re. It's still a ValueError, so 96 passed with no test edited.
+- Test count stuck at 96: `check_api.py` had been copied into `tests/` instead of `test_api.py`. pytest ignores names that don't start with `test_`, so nothing failed. Moved it to `scripts/`.
+- First run with `test_api.py`: 2 failed, 110 passed. Both failures were in the tests: the networks return **float32**, and the stand-in package Claude rehearsed against returned float64.
+    - `cd = 10 ** log10_cd` is computed in float32 inside `predict_polar`, so it matches a float64 recomputation to 9e-8 relative, not 1e-12. Tolerance now 1e-6.
+    - API vs `predict_polar`: same values, different dtypes (JSON float64, DataFrame float32). float32 → float64 is exact, so the test converts and still demands exact equality.
+- The zero-chord test makes aerosandbox divide by zero (RuntimeWarning, now filtered in that test) and makes LAPACK print `** On entry to DLASCL parameter number 4 had an illegal value` twice, straight to the terminal. Expected for that input; the client still gets a 422.
+- `addopts = "-q"` is already in `pyproject.toml`, so `pytest -q` doubles it and hides the totals. Plain `pytest` from now on; the Dockerfile's test stage changed to match.
+- **GATE 1a:** `112 passed, 10 deselected in 20.71s` (96 + 16).
+- **Host cold start**, `.venv/bin/uvicorn` launched → first `/health` 200: **1477 ms**.
+- **GATE 1b:** `/health` → `{"status":"ok","version":"0.1.0","n_members":5,"data_version":"v2", "commit":"a90ac43","device":"cpu","torch_threads":16}`. n0012 at Re 1e6 through `POST /polar`: α −5 → cl −0.554 (≈ 0.11/deg), cd 0.00854, cm −0.0029; member spread cl 0.0073, log10_cd 0.0084, cm 0.0023. Diagnostics: rotation −0.0, fit_max_dy 1.208e-4, max |weight| 0.174, no flag, commit a90ac43. The same numbers as the 27 Oct package run and the 14 Oct bundles, now over HTTP.
+- **GATE 1c**, from `/tmp`: `lightgbm False mlflow False pyarrow True`. pyarrow comes from pandas, which imports it whenever it's installed (`import pandas` alone → True); our code doesn't use it. Loaded: aerosandbox, casadi, fastapi, matplotlib, numpy, pandas, pydantic, scipy, torch. neuralfoil isn't imported at start-up.
+
+### The `train` group
+
+- `[project]` dependencies: aerosandbox, fastapi, numpy, pandas, uvicorn. `train`: lightgbm, matplotlib, mlflow, neuralfoil, pyarrow, scikit-learn, tabulate (pins unchanged). `default-groups = ["dev", "cu130", "train"]`.
+- `uv export` before vs after, comments stripped: **IDENTICAL**, 135 lines. `uv sync` rebuilt only the project itself. `112 passed`; `show_runs.py` still prints the MLflow table.
+- The image's view of the lock (`uv export --no-default-groups --group cpu`): **47 lines against 135**. Contains aerosandbox 4.2.8, casadi 3.7.2, fastapi 0.143.1, uvicorn 0.54.0 and torch 2.13.0+cpu; no lightgbm, mlflow, pyarrow, scikit-learn or pytest. matplotlib and neuralfoil still come in through aerosandbox.
+
+### `check_api.py` against the host server
+
+- First run: `FileNotFoundError: 2032c.dat.dat`. The v2 manifest lists names with `.dat`; the v1 manifest didn't. Fixed with `.removesuffix(".dat")`, which reads either form.
+- **25 airfoils at Re 1e6, 41 α: round trip median 18.8 ms, p90 19.7 ms, first 54.9 ms (warm-up). All eight columns `0.000e+00`.**
+- Compute is ~8.4 ms (27 Oct), so HTTP + JSON + validation is ~10 ms, about half the round trip. Against XFOIL's 0.84 s median sweep: ~45× through the API, ~100× through the package. Week 3's benchmark has to say which one it measures.
+
+### The image
+
+- The five networks are regular files (16,897,597 bytes each; `file` says Zip archive, which is torch.save's format), not links, and DVC is up to date, so `COPY` takes the real files.
+- The first Dockerfile copied was Sunday's (`uv:0.11`, `pytest -q`). Today's download had been saved under another name. Fixed the two lines with `sed`.
+- Built in about 1.5 min: exporting and unpacking the image took 51.3 s, the dependency install 20.7 s, every other step about 1 s. Writing 1.6 GB of layers costs more than uv fetching it.
+- `docker images`: DISK USAGE 2.48 GB, CONTENT SIZE 600 MB. CONTENT SIZE is the compressed layers, what a registry or Hugging Face transfers. DISK USAGE is space taken on this machine; with Docker 29's default storage it most likely counts the unpacked copy as well (not verified). **Unpacked, `du -shx /` inside the container: 1.8 GB.**
+- `docker history`: dependencies **1.6 GB**; pyproject + lock + README 401 kB; `src/` 115 kB; package install 86 kB; models 84.5 MB; the slim base makes up the rest. A code edit rebuilds ~200 kB, not 1.6 GB.
+- Labels: revision 61f3528, models md5 6bab5bd9a2d4c96b093240adb9f67a6d.dir (= `models.dvc`).
+- Claude put the dependency layer at ~1.05 GB, 0.5 GB short. Thursday's per-package table says where the difference is; the CPU torch, casadi and sympy are the suspects.
+
+### The week's gate: the container reproduces the package
+
+- `docker run --rm -p 8000:8000 airfoil-surrogate:m5w2`, then `check_api.py`. `/health`: commit a90ac43, torch_threads 16, same as the host. **25 airfoils, all eight columns `0.000e+00`.** Round trip median 19.3 ms, p90 21.3 ms, first 30.0 ms.
+- Checked that the container answered, not a leftover host server. `docker ps` shows the image with `0.0.0.0:8000->8000/tcp`. `ss` shows the port held by a process it doesn't name, i.e. not mine (it would have named my own uvicorn), so a root process: Docker's.
+- The zero settles two questions: the CPU build of torch computes these networks bit for bit like the cu130 build on the CPU, and pandas without pyarrow changes nothing.
+- Docker's port forwarding costs ~0.5 ms per call (19.3 vs 18.8 ms).
+
+### Cold start of the container
+
+- Clock started before `docker run -d`, polling `/health` every 50 ms: **4715 ms** on the first run (the image's files not yet cached in memory), **2573 ms** on the second. The host takes 1477 ms.
+- Even warm, the container takes ~1.1 s longer, despite the smaller CPU torch. Likely causes: Docker setting up the container (isolation, network, port forwarding), and Python's thousands of small file lookups through Docker's layered filesystem. To be split on Thursday: `docker run --rm airfoil-surrogate:m5w2 true` for Docker's share, `-X importtime` inside for the imports.
+
+### Left for the week
+
+- Thu: the tests inside the build (`docker build --target test .`); per-package sizes in the 1.6 GB layer; the cold-start split.
+- Fri: README (a _Serving_ block, layout, environment, the limitation: unauthenticated and unthrottled); this entry tidied; merge; CI green on `main`.
+
+Hours today: ~2 (14:00–15:55).
+
+## 2026-11-04 — M5 week 2, Wednesday: the tests in the image, its size, its start-up; week closed
+
+### The tests inside the build
+
+- First `docker build --target test` stopped at collection (pytest exit 4): `OSError: libgomp.so.1`. LightGBM's wheel needs the system's OpenMP runtime, which `python:3.14-slim` doesn't have. Fixed with `apt-get install libgomp1` in the test stage only. The runtime image has no LightGBM (decision 3), so it never needed the library; torch brings its own copy inside its wheel.
+- **GATE 4a: 111 passed, 1 skipped, 10 deselected in 17.73s, inside the build.** The skip is the GPU-only test, as in CI. No test needed git or a file kept out by `.dockerignore`. A failing test now fails the build.
+
+### Where the 1.8 GB goes
+
+`du -sm` inside the image, MiB:
+
+|package|MiB|Claude's 1 Nov estimate|
+|---|---|---|
+|torch (CPU build)|757|~450|
+|casadi|221|~250|
+|scipy + scipy.libs|139|~110|
+|sympy (a torch dependency)|77|not counted|
+|pandas|74||
+|numpy + numpy.libs|70|~130 with pandas|
+|matplotlib + fontTools|65|~60|
+|~35 other packages|~126|~50|
+|**.venv total**|**1,529**||
+|models|81 (= 84.5 MB)||
+|Python itself, `/usr/local`|39||
+
+- Claude's 0.5 GB miss on guess 1 is torch (+300) and sympy (+77). torch is half the environment.
+- Two levers for after M5, both parked:
+    1. A numpy CST fit drops what aerosandbox brings: casadi, scipy and matplotlib, ~425 MiB. Gates: `identical 1628` and `check_serving.py`'s bit-for-bit inputs.
+    2. A numpy forward pass drops torch and sympy, ~830 MiB. The served network is 5 Linear layers plus SiLU, a few lines of numpy. It loses bit-identity with training (different summation order), so its gate would be `check_serving.py` at 1e-5, not 0.
+
+### The cold start, split
+
+Second runs, files cached. `-X importtime` itself slows imports, so only the comparison counts:
+
+||container|host|
+|---|---|---|
+|`docker run --rm image true`: Docker's own start|0.45 s (0.63 s on the first run)|—|
+|`import airfoil_surrogate.api`, total|1.60 s|1.25 s|
+|of which torch|0.82 s|0.64 s|
+|of which aerosandbox|0.29 s|0.27 s|
+
+- The container's extra ~1.1 s when warm (2.57 s vs 1.48 s): Docker's start ~0.45 s, slower imports ~0.35 s, the last ~0.3 s unaccounted (loading the networks, uvicorn, run-to-run noise).
+- **The smaller CPU torch does not import faster**: 0.82 s against 0.64 s for the CUDA build on the host. Guess 2's argument, mine and Claude's, was wrong. The CUDA build loads its NVIDIA libraries only when CUDA is first used, so its size costs little at import; and every import in the container goes through Docker's layered filesystem, ~25 % slower here overall. Cold, it goes the other way (torch 1.57 s on the host, 1.34 s in the container): reading the CUDA build's large main library from disk dominates when nothing is cached.
+
+### README
+
+`m5w2_readme.py`, ten checked text replacements: status line; M5 row; test count 96 → 112; a _Serving_ block (uvicorn, `check_api.py`, `docker build` with the two labels, `docker run`, `--target test`, and a paragraph with the gate's numbers); what the data-free tests cover; `api` and the Dockerfile in the layout; the `train` group, httpx2 and Docker under Environment; the API as unauthenticated and unthrottled under Known limitations.
+
+### M5 week 2 closed, Wednesday 4 Nov
+
+**Done:** the served model answers over HTTP (`POST /polar`, `GET /health`) and from a Docker image holding only the package, the CPU torch and the five networks. The image reproduces the package's polars exactly (worst 0.000e+00, 25 airfoils) and runs the data-free tests during its build (111 passed, 1 skipped). The serving package's dependencies are separated from the pipeline's (`train` group): 47 packages in the image against 135 on the dev machine.
+
+**Numbers:** image 1.8 GB unpacked, 600 MB compressed; first build ~1.5 min. Round trip 18.8 ms on the host, 19.3 ms from the container; cold start 1.48 s on the host, 2.6 s (warm) / 4.7 s (cold) from the container. Over HTTP a polar is ~45× faster than XFOIL's sweep; through the package, ~100×.
+
+**Guesses this week:** 1 (size) and 3 (round trip) mine; 2 (cold start) neither. M5 so far: mine 5 of 6, Claude's 1 of 6.
+
+**Into week 3:** Gradio on the API; the benchmark against XFOIL, which must say whether it measures the package or the API, and fix the thread count; the member spread as a confidence signal, measured.
+
+Hours: Mon ~2, Wed ~0.5 ⟨adjust⟩. Week total ~2.5 against ~7 budgeted.

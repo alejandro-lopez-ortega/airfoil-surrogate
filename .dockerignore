@@ -1,0 +1,22 @@
+# What `docker build` never sends to the daemon. The context must hold src/,
+# tests/, scripts/, configs/, models/mlp_tuned_v2/, pyproject.toml, uv.lock and
+# README.md; everything else is noise or hundreds of megabytes.
+.git
+.github
+.venv
+.dvc/cache
+.dvc/tmp
+.dvc/config.local
+data/
+mlruns/
+mlflow.db
+results/
+docs/
+notebooks/
+NOTES.md
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+.mypy_cache
+*.egg-info
