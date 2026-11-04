@@ -2298,8 +2298,12 @@ Second runs, files cached. `-X importtime` itself slows imports, so only the com
 
 `m5w2_readme.py`, ten checked text replacements: status line; M5 row; test count 96 → 112; a _Serving_ block (uvicorn, `check_api.py`, `docker build` with the two labels, `docker run`, `--target test`, and a paragraph with the gate's numbers); what the data-free tests cover; `api` and the Dockerfile in the layout; the `train` group, httpx2 and Docker under Environment; the API as unauthenticated and unthrottled under Known limitations.
 
+
+
 ### M5 week 2 closed, Wednesday 4 Nov
 
+- `pytest -m data`: 10 passed in 422.48 s, on `main` right after the merge (run after it, not before as the README asks). 87 s slower than 28 Oct's 335 s; not investigated. - CI on the merge: green, 1 min 9 s
+-
 **Done:** the served model answers over HTTP (`POST /polar`, `GET /health`) and from a Docker image holding only the package, the CPU torch and the five networks. The image reproduces the package's polars exactly (worst 0.000e+00, 25 airfoils) and runs the data-free tests during its build (111 passed, 1 skipped). The serving package's dependencies are separated from the pipeline's (`train` group): 47 packages in the image against 135 on the dev machine.
 
 **Numbers:** image 1.8 GB unpacked, 600 MB compressed; first build ~1.5 min. Round trip 18.8 ms on the host, 19.3 ms from the container; cold start 1.48 s on the host, 2.6 s (warm) / 4.7 s (cold) from the container. Over HTTP a polar is ~45× faster than XFOIL's sweep; through the package, ~100×.
