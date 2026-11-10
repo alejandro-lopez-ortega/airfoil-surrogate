@@ -16,9 +16,9 @@ import pytest
 import torch
 from fastapi.testclient import TestClient
 
-from airfoil_surrogate.api import DEFAULT_ALPHAS, create_app
+from airfoil_surrogate.api import create_app
 from airfoil_surrogate.bundle import Standardizer, build_mlp, save_bundle
-from airfoil_surrogate.features import ALPHA_RANGE, FEATURES, RE_RANGE, TARGETS
+from airfoil_surrogate.features import ALPHA_RANGE, DEFAULT_ALPHAS, FEATURES, RE_RANGE, TARGETS
 from airfoil_surrogate.surrogate import Surrogate, predict_polar
 
 POLAR_COLS = ["alpha", "cl", "cd", "cm", "log10_cd",
@@ -62,7 +62,7 @@ def client(model_dir):
 @pytest.fixture(scope="module")
 def body():
     return {"coordinates": naca0012().tolist(), "re": 1e6,
-            "alphas": DEFAULT_ALPHAS.tolist(), "name": "n0012"}
+            "alphas": list(DEFAULT_ALPHAS), "name": "n0012"}
 
 
 def test_health_reports_the_loaded_model(client):
@@ -81,7 +81,7 @@ def test_polar_has_the_shape_the_package_gives(client, body):
     assert len(out["polar"]) == 41
     assert list(out["polar"][0]) == POLAR_COLS
     df = pd.DataFrame(out["polar"])
-    assert df["alpha"].tolist() == DEFAULT_ALPHAS.tolist()
+    assert df["alpha"].tolist() == list(DEFAULT_ALPHAS)
     # predict_polar computes cd = 10 ** log10_cd in float32, the networks' output
     # dtype; recomputed here in float64 they agree to float32 precision (~1e-7).
     np.testing.assert_allclose(df["cd"], 10 ** df["log10_cd"], rtol=1e-6)
@@ -110,7 +110,7 @@ def test_api_equals_predict_polar_exactly(client, body, model_dir):
 def test_alphas_default_to_the_training_grid(client, body):
     r = client.post("/polar", json={k: v for k, v in body.items() if k != "alphas"})
     assert r.status_code == 200, r.text
-    assert [row["alpha"] for row in r.json()["polar"]] == DEFAULT_ALPHAS.tolist()
+    assert [row["alpha"] for row in r.json()["polar"]] == list(DEFAULT_ALPHAS)
 
 
 @pytest.mark.parametrize("field, value, mention, rng", [

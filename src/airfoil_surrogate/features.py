@@ -11,3 +11,7 @@ class OutsideTrainingGrid(ValueError):
     these (M5 week 1, decision 4). A ValueError, so every existing `except
     ValueError` and `pytest.raises(ValueError)` still holds; its own class, so the
     API can turn exactly this refusal into a 422 and nothing else."""
+
+# The angles a polar is computed at when the caller doesn't say: the training grid,
+# -5 to 15 deg in 0.5 deg steps, 41 points. The API and the page both use this.
+DEFAULT_ALPHAS = tuple(-5.0 + 0.5 * i for i in range(41))
