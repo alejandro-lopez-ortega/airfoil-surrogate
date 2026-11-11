@@ -169,6 +169,7 @@ dependencies = [
     { name = "aerosandbox" },
     { name = "fastapi" },
     { name = "gradio" },
+    { name = "matplotlib" },
     { name = "numpy" },
     { name = "pandas" },
     { name = "uvicorn" },
@@ -189,7 +190,6 @@ dev = [
 ]
 train = [
     { name = "lightgbm" },
-    { name = "matplotlib" },
     { name = "mlflow" },
     { name = "neuralfoil" },
     { name = "pyarrow" },
@@ -202,6 +202,7 @@ requires-dist = [
     { name = "aerosandbox", specifier = ">=4.2.8" },
     { name = "fastapi", specifier = ">=0.143.1" },
     { name = "gradio", specifier = ">=6.31.0" },
+    { name = "matplotlib", specifier = ">=3.11.1" },
     { name = "numpy", specifier = ">=2.4.4" },
     { name = "pandas", specifier = ">=3.0.5" },
     { name = "uvicorn", specifier = ">=0.54.0" },
@@ -217,7 +218,6 @@ dev = [
 ]
 train = [
     { name = "lightgbm", specifier = ">=4.7.0" },
-    { name = "matplotlib", specifier = ">=3.11.1" },
     { name = "mlflow", specifier = ">=3.17.1" },
     { name = "neuralfoil", specifier = ">=0.3.3" },
     { name = "pyarrow", specifier = ">=25.0.1" },
