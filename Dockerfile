@@ -1,10 +1,10 @@
 # syntax=docker/dockerfile:1
 # The serving image: the package, the CPU build of torch, the five fold networks.
 #
-#   docker build -t airfoil-surrogate:m5w2 \
+#   docker build -t airfoil-surrogate:m5w3 \
 #       --build-arg GIT_COMMIT=$(git rev-parse --short HEAD) \
 #       --build-arg MODELS_MD5=$(grep -m1 md5 models.dvc | awk '{print $NF}') .
-#   docker run --rm -p 8000:8000 airfoil-surrogate:m5w2
+#   docker run --rm -p 8000:8000 airfoil-surrogate:m5w3
 #   docker build --target test .          # the data-free tests, inside the build
 #
 # Three layers, slowest-changing first, so a code edit never re-downloads torch:
@@ -67,4 +67,4 @@ COPY models/mlp_tuned_v2/ models/mlp_tuned_v2/
 ENV AIRFOIL_MODEL_DIR=/app/models/mlp_tuned_v2
 
 EXPOSE 8000
-CMD ["uvicorn", "airfoil_surrogate.api:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "airfoil_surrogate.ui:app", "--host", "0.0.0.0", "--port", "8000"]
