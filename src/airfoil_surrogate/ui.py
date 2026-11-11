@@ -19,10 +19,13 @@ import os
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
+from typing import NamedTuple
 
+import aerosandbox as asb
 import gradio as gr
 import numpy as np
 import pandas as pd
+from aerosandbox.geometry.airfoil.airfoil_families import get_kulfan_coordinates
 from fastapi import FastAPI
 from matplotlib.figure import Figure
 
@@ -47,15 +50,27 @@ XFOIL would compute: α from −5° to 15°, measured from the chord line.
 
 The shaded band is how much the five networks disagree with each other. It is not an error
 bar. Hollow red markers are predictions outside the range of values the networks were
-trained on.
+trained on. The contour shows your file's points, the 18-number shape fit the networks actually
+see, and the closest airfoil they were trained on: if the fit strays from your points, the
+polar is for the fit, not for your file.
 """
 
 
 # --- the computation: file in, polar out ---------------------------------------
 
-def run_polar(path: str | None, log10_re: float, surrogate: Surrogate):
-    """(polar, diagnostics, closest training airfoil, name, Re) for one uploaded file.
-    Every refusal is a gr.Error, which the page shows as a message."""
+class Result(NamedTuple):
+    polar: pd.DataFrame        # predict_polar's table
+    diag: dict                 # predict_polar's diagnostics
+    closest: tuple | None      # (name, distance as a fraction of chord), or None
+    name: str
+    re: float
+    points: np.ndarray         # the file's points, normalised: chord on the x axis from 0 to 1
+    fit: np.ndarray            # the CST-18 reconstruction: the shape the networks see
+
+
+def run_polar(path: str | None, log10_re: float, surrogate: Surrogate) -> Result:
+    """Everything the page shows, for one uploaded file. Every refusal is a
+    gr.Error, which the page shows as a message."""
     if path is None:
         raise gr.Error("Upload a .dat file, or click one of the examples.")
     name = Path(path).stem
@@ -68,7 +83,10 @@ def run_polar(path: str | None, log10_re: float, surrogate: Surrogate):
     # The same refusals as the API's /polar, in the same words.
     try:
         polar, diag = predict_polar(surrogate, coords, re, np.asarray(DEFAULT_ALPHAS), name=name)
-        cst_row, _ = fit_cst18(np.asarray(coords, dtype=np.float64), name)
+        # The same fit predict_polar ran, again, for the drawing (a quarter of a ms).
+        cst_row, params = fit_cst18(np.asarray(coords, dtype=np.float64), name)
+        points = asb.Airfoil(name=name, coordinates=coords).normalize(return_dict=True)
+        fit = get_kulfan_coordinates(**params)
     except OutsideTrainingGrid as e:
         raise gr.Error(str(e)) from e
     except (ValueError, FloatingPointError, np.linalg.LinAlgError) as e:
@@ -77,10 +95,29 @@ def run_polar(path: str | None, log10_re: float, surrogate: Surrogate):
         raise gr.Error("The fit of these coordinates gives non-finite values: is this a closed "
                        "section in Selig order, with a non-zero chord?")
     closest = corpus.nearest(cst_row, surrogate.data_version)
-    return polar, diag, closest, name, re
+    return Result(polar, diag, closest, name, re, points["airfoil"].coordinates, fit)
 
 
 # --- what the page shows -------------------------------------------------------
+
+def contour_figure(r: Result, data_version: str) -> Figure:
+    """The section: the file's points, the CST fit, and the closest training airfoil."""
+    fig = Figure(figsize=(11, 2.8), layout="constrained")
+    ax = fig.subplots()
+    if r.closest is not None and (c := corpus.contour(r.closest[0], data_version)) is not None:
+        x, yu, yl = c
+        ax.plot(np.r_[x[::-1], x[1:]], np.r_[yu[::-1], yl[1:]], "--", color="0.55", lw=1.2,
+                label=f"closest training airfoil: {r.closest[0]}")
+    ax.plot(r.fit[:, 0], r.fit[:, 1], color=COLOR, lw=1.8, label="CST-18 fit (what the networks see)")
+    ax.plot(r.points[:, 0], r.points[:, 1], ".", color="k", ms=3.5, label="points in the file")
+    ax.set_aspect("equal")
+    ax.set_xlim(-0.02, 1.02)
+    ax.set_xlabel("x / c")
+    ax.set_ylabel("y / c")
+    ax.grid(alpha=0.3)
+    fig.legend(loc="outside right upper", fontsize=8, frameon=False)
+    return fig
+
 
 def polar_figure(polar: pd.DataFrame, name: str, re: float) -> Figure:
     """Four panels: cl, cd and cm against alpha, and cl against cd. No pyplot, so
@@ -152,7 +189,7 @@ def diagnostics_markdown(polar: pd.DataFrame, diag: dict, closest) -> str:
         ("Model", f"{diag['n_members']} networks, data {diag['data_version']}, "
                   f"commit {diag['commit']}"),
     ]
-    return "| | |\n|---|---|\n" + "\n".join(f"| {k} | {v} |" for k, v in rows)
+    return "| check | |\n|---|---|\n" + "\n".join(f"| {k} | {v} |" for k, v in rows)
 
 
 def write_csv(polar: pd.DataFrame, name: str, re: float) -> str:
@@ -169,9 +206,10 @@ def build_ui(get_surrogate: Callable[[], Surrogate]) -> gr.Blocks:
     API's start-up, which hasn't happened yet when the page is built."""
 
     def compute(path, log10_re):
-        polar, diag, closest, name, re = run_polar(path, log10_re, get_surrogate())
-        return (polar_figure(polar, name, re), diagnostics_markdown(polar, diag, closest),
-                write_csv(polar, name, re))
+        s = get_surrogate()
+        r = run_polar(path, log10_re, s)
+        return (contour_figure(r, s.data_version), polar_figure(r.polar, r.name, r.re),
+                diagnostics_markdown(r.polar, r.diag, r.closest), write_csv(r.polar, r.name, r.re))
 
     # analytics_enabled=False: Gradio otherwise reports usage to its own servers.
     with gr.Blocks(title="airfoil-surrogate", analytics_enabled=False) as page:
@@ -188,8 +226,9 @@ def build_ui(get_surrogate: Callable[[], Surrogate]) -> gr.Blocks:
                 diag_md = gr.Markdown()
                 csv = gr.File(label="The polar as CSV")
             with gr.Column(scale=2):
+                shape = gr.Plot(label="Section")
                 plot = gr.Plot(label="Polar")
-        go.click(compute, inputs=[dat, log10_re], outputs=[plot, diag_md, csv],
+        go.click(compute, inputs=[dat, log10_re], outputs=[shape, plot, diag_md, csv],
                  api_name="compute")
     return page
 

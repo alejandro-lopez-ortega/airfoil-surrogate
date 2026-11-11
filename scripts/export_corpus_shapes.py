@@ -4,10 +4,10 @@ Writes the training airfoils' shapes for the page's "closest training airfoil" l
     uv run scripts/export_corpus_shapes.py
 
 M5 week 3. One row per airfoil that has rows in the dataset (data v2: 1,609),
-its name without ".dat" and its 16 CST surface weights, read from the dataset
+its name without ".dat" and its 18 CST parameters, read from the dataset
 the networks were trained on, so the names and numbers are exactly theirs.
 Output: src/airfoil_surrogate/data/corpus_shapes_<version>.csv, committed with
-the package (~300 KB). Run once per data version.
+the package (~400 KB). Run once per data version.
 
 Check at the end: every airfoil's nearest neighbour in the file is itself, at
 distance 0, through the same code the page uses.
@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from airfoil_surrogate.corpus import WEIGHTS, nearest, shapes_file
+from airfoil_surrogate.corpus import PARAMS, nearest, shapes_file
 from train_gbm import DATASET
 from versions import DATA_VERSION
 
@@ -25,9 +25,9 @@ EXPECTED = {"v2": 1609}           # NOTES 24 Sep: 1,625 in the manifest, minus 1
 
 
 def main() -> None:
-    ds = pd.read_parquet(DATASET, columns=["airfoil", *WEIGHTS])
-    per_airfoil = ds.groupby("airfoil", observed=True)[WEIGHTS]
-    assert (per_airfoil.nunique() <= 1).all().all(), "an airfoil has two sets of weights"
+    ds = pd.read_parquet(DATASET, columns=["airfoil", *PARAMS])
+    per_airfoil = ds.groupby("airfoil", observed=True)[PARAMS]
+    assert (per_airfoil.nunique() <= 1).all().all(), "an airfoil has two sets of CST parameters"
     shapes = per_airfoil.first().reset_index()
     shapes["airfoil"] = shapes["airfoil"].astype(str).str.removesuffix(".dat")
     shapes = shapes.sort_values("airfoil").reset_index(drop=True)

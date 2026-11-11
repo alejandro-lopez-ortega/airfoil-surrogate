@@ -69,7 +69,7 @@ def n0012_file(tmp_path):
 # --- the computation -----------------------------------------------------------
 
 def test_a_file_gives_a_polar_on_the_training_grid(n0012_file, surrogate):
-    polar, diag, closest, name, re = ui.run_polar(n0012_file, 6.0, surrogate)
+    polar, diag, closest, name, re, *_ = ui.run_polar(n0012_file, 6.0, surrogate)
     assert name == "n0012_test" and re == 1e6
     assert polar["alpha"].tolist() == list(DEFAULT_ALPHAS)
     assert diag["n_members"] == 2 and abs(diag["norm_rotation_deg"]) < 1e-6
@@ -77,8 +77,8 @@ def test_a_file_gives_a_polar_on_the_training_grid(n0012_file, surrogate):
 
 
 def test_the_slider_ends_are_the_re_range_exactly(n0012_file, surrogate):
-    assert ui.run_polar(n0012_file, 5.0, surrogate)[4] == 1e5
-    assert ui.run_polar(n0012_file, 7.0, surrogate)[4] == 1e7
+    assert ui.run_polar(n0012_file, 5.0, surrogate).re == 1e5
+    assert ui.run_polar(n0012_file, 7.0, surrogate).re == 1e7
 
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")   # aerosandbox divides by the zero chord, on purpose
@@ -102,7 +102,7 @@ def test_no_file_is_a_message(surrogate):
 # --- what the page shows -------------------------------------------------------
 
 def test_the_figure_has_four_panels_three_bands_and_the_flags(n0012_file, surrogate):
-    polar, _, _, name, re = ui.run_polar(n0012_file, 6.0, surrogate)
+    polar, _, _, name, re, *_ = ui.run_polar(n0012_file, 6.0, surrogate)
     polar.loc[[2, 5, 30], "out_of_range"] = True
     fig = ui.polar_figure(polar, name, re)
     axes = fig.get_axes()
@@ -115,14 +115,26 @@ def test_the_figure_has_four_panels_three_bands_and_the_flags(n0012_file, surrog
 
 
 def test_no_flags_means_no_hollow_markers(n0012_file, surrogate):
-    polar, _, _, name, re = ui.run_polar(n0012_file, 6.0, surrogate)
+    polar, _, _, name, re, *_ = ui.run_polar(n0012_file, 6.0, surrogate)
     polar["out_of_range"] = False
     fig = ui.polar_figure(polar, name, re)
     assert not any(ln.get_markerfacecolor() == "none" for ax in fig.get_axes() for ln in ax.get_lines())
 
 
+def test_the_contour_is_the_file_and_its_fit(n0012_file, surrogate):
+    """The file's points, normalised to a unit chord, and the CST reconstruction: on
+    the analytic NACA 0012 they agree to the fit's own error. One line per element,
+    none for the closest airfoil when there is no shapes file."""
+    r = ui.run_polar(n0012_file, 6.0, surrogate)
+    assert r.points[:, 0].min() == pytest.approx(0, abs=1e-9)
+    assert r.points[:, 0].max() == pytest.approx(1, abs=1e-6)
+    assert r.fit[:, 1].max() == pytest.approx(r.points[:, 1].max(), abs=1e-3)   # 12 % thick: 0.06
+    ax = ui.contour_figure(r, "test").get_axes()[0]
+    assert len(ax.get_lines()) == 2 and ax.get_aspect() == 1.0
+
+
 def test_the_csv_is_the_polar(n0012_file, surrogate):
-    polar, _, _, name, re = ui.run_polar(n0012_file, 5.5, surrogate)
+    polar, _, _, name, re, *_ = ui.run_polar(n0012_file, 5.5, surrogate)
     path = ui.write_csv(polar, name, re)
     assert path.endswith("n0012_test_Re3.16e5.csv")
     back = pd.read_csv(path)
@@ -149,13 +161,38 @@ def test_the_examples_ship_with_the_package_and_load():
 
 # --- the closest training airfoil ----------------------------------------------
 
+def test_shapes_are_rebuilt_exactly_as_aerosandbox_does():
+    """corpus.surfaces is a vectorised copy of get_kulfan_coordinates, leading-edge
+    term and trailing-edge thickness included: on the same grid they must agree."""
+    from aerosandbox.geometry.airfoil.airfoil_families import get_kulfan_coordinates
+    path = ui.EXAMPLES[2]                                          # e423: a large leading-edge term
+    row, params = fit_cst18(load_coordinates(path), path.stem)
+    ref = get_kulfan_coordinates(**params, n_points_per_side=len(corpus.X))
+    n = len(corpus.X)
+    mine = corpus.surfaces([row[c] for c in corpus.PARAMS])[0]
+    np.testing.assert_allclose(ref[:n, 1][::-1], mine[:n], atol=1e-12)   # upper, LE -> TE
+    np.testing.assert_allclose(ref[n - 1:, 1], mine[n:], atol=1e-12)     # lower, LE -> TE
+
+
 def test_distance_is_zero_to_itself_and_grows_with_thickness():
     row, _ = fit_cst18(naca0012(), "a")
     thicker, _ = fit_cst18(naca0012() * [1.0, 1.1], "b")         # 12 % -> 13.2 % thick
-    s = corpus.surfaces([[row[c] for c in corpus.WEIGHTS], [thicker[c] for c in corpus.WEIGHTS]])
+    s = corpus.surfaces([[row[c] for c in corpus.PARAMS], [thicker[c] for c in corpus.PARAMS]],
+                        te=False)
     assert np.abs(s[0] - s[0]).max() == 0
     gap = np.abs(s[0] - s[1]).max()
     assert 0.003 < gap < 0.01          # about 10 % of the half-thickness, ~0.006 chord
+
+
+def test_distance_ignores_the_trailing_edge_but_not_the_nose():
+    row, _ = fit_cst18(naca0012(), "a")
+    p = np.array([row[c] for c in corpus.PARAMS])
+    other_te, other_nose = p.copy(), p.copy()
+    other_te[17] += 0.01                                          # a 1 % chord TE gap
+    other_nose[16] += 0.1                                         # a leading-edge term
+    s = corpus.surfaces([p, other_te, other_nose], te=False)
+    assert np.abs(s[0] - s[1]).max() == 0
+    assert np.abs(s[0] - s[2]).max() > corpus.SAME_SECTION
 
 
 def test_every_shipped_shapes_file_finds_its_own_airfoils():
