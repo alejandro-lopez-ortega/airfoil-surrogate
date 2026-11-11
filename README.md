@@ -16,7 +16,7 @@ purpose-built dataset of XFOIL polars over the UIUC Airfoil Coordinate Database.
 | M2 | the polar dataset | done — [data card v1](docs/DATA_CARD.md) |
 | M3 | surrogate models, benchmarked | done — tag `m3`: [write-up](results/m3_summary.md), [results](results/m3_models_v2.md), [data card v2](docs/DATA_CARD_v2.md) |
 | M4 | reproducibility: a clean clone reproduces M3's metrics | done — tag `m4`: data and models under DVC; parameters in `configs/train.toml`; runs recorded in MLflow; `pytest -m data` reproduces M3 from a clean clone; ruff and tests in CI |
-| M5 | serving the surrogate | in progress — the serving path as a package (`airfoil_surrogate.surrogate.predict_polar`); `POST /polar` and `GET /health` (`airfoil_surrogate.api`); a Docker image that reproduces the package's polars exactly; UI and deployment to follow |
+| M5 | serving the surrogate | in progress — the serving path as a package (`airfoil_surrogate.surrogate.predict_polar`); a web page and the API (`POST /polar`, `GET /health`) in one Docker image that reproduces the package's polars exactly; ~86× faster than XFOIL per polar on 2 CPU threads ([latency](results/m5_latency.md)); deployment to follow |
 
 ---
 
@@ -51,8 +51,9 @@ splits by Reynolds number: [`results/m3_models_v2.md`](results/m3_models_v2.md).
     rotated sections carry a ~3° α-frame mismatch between the shape inputs and the
     labels (`stcyr234`). The served model measures α from the chord line and reports
     the file's rotation (`norm_rotation_deg`, positive = nose-up); relabelling the
-    training data is open work. The served model has no output clamp;
-    a confidence signal is the next question. Details: the
+    training data is open work. The served model has no output clamp. The page
+    shows the networks' disagreement and the closest training airfoil beside every
+    polar; calibrating either against error is open work. Details: the
     [M3 write-up](results/m3_summary.md), §3.4–3.5.
 
 ## Data
@@ -92,7 +93,7 @@ git clone https://github.com/alejandro-lopez-ortega/airfoil-surrogate.git
 cd airfoil-surrogate
 uv sync
 dvc pull                        # data/raw, data/processed, models (-r backup off the dev machine)
-uv run pytest -m "not data"     # the code: 112 tests, under a minute, no data needed
+uv run pytest -m "not data"     # the code: 132 tests, under a minute, no data needed
 uv run pytest -m data           # the M3 numbers and the serving path: 10 gates, about 6 minutes on the GPU
 uv run scripts/check_serving.py models/mlp_tuned_v2 results/m3_oof_mlp_tuned_v2.parquet   # the serving path reproduces M3 from the .dat files
 ```
@@ -115,33 +116,55 @@ clone pulled from the B2 bucket: 76 passed in 380.96s. With the serving gates,
 The data-free tests (`tests/`, unmarked) cover the QC kernels, the fold file,
 the cross-validation protocol, the torch path (including the least-squares gate
 on synthetic data), the configuration, the saved-model round trip, the
-comparison script, the serving package and the API. GitHub Actions runs them and
-ruff on every push, with the CPU
-build of PyTorch.
+comparison script, the serving package, the API and the page. GitHub Actions runs
+them and ruff on every push, with the CPU build of PyTorch.
 
-**Serving** (the API and the image; `dvc pull` first, for `models/`)
+**Serving** (the page, the API and the image; `dvc pull` first, for `models/`)
+
+![the page](results/figs/m5/ui_example.png)
+*NACA 0012 thickened to 15.6 %, a shape that isn't in the training set: its closest
+training airfoil is NACA 0015, 0.30 % chord away.*
 
 ```bash
-uv run uvicorn airfoil_surrogate.api:app        # POST /polar, GET /health; interactive docs at http://localhost:8000/docs
+uv run uvicorn airfoil_surrogate.ui:app         # the page at http://localhost:8000/; the API at /polar, /health, /docs
+uv run uvicorn airfoil_surrogate.api:app        # the API alone
 uv run scripts/check_api.py                      # a running server against the package: 25 airfoils, worst |Δ|, ms per call
+uv run scripts/bench_latency.py                  # one polar, the surrogate against XFOIL: results/m5_latency.md
 docker build -t airfoil-surrogate \
     --build-arg GIT_COMMIT=$(git rev-parse --short HEAD) \
     --build-arg MODELS_MD5=$(grep -m1 md5 models.dvc | awk '{print $NF}') .
-docker run --rm -p 8000:8000 airfoil-surrogate   # the same API, from the image
+docker run --rm -p 8000:8000 airfoil-surrogate   # the page and the API, from the image
 docker build --target test .                     # the data-free tests, inside the build
 ```
 
-`POST /polar` takes a section's coordinates (Selig order, any scale or rotation), a
-Reynolds number and, optionally, the angles; it returns the polar (cl, cd and cm, each
-with the spread of the five networks beside it) and the shape fit's diagnostics.
-Angles and Reynolds numbers outside the training grid are refused with a 422, exactly
-as `predict_polar` refuses them. The image is `python:3.14-slim` with the package, the
-CPU build of PyTorch and the five networks, built from the same `uv.lock` as
-everything else: 1.8 GB unpacked, 600 MB compressed. Its labels record the commit and
-the models' DVC hash (`docker inspect`). On 2026-11-02, `check_api.py` against the
-container reproduced the package's polars exactly (worst 0.000e+00 over 25 airfoils).
-A polar takes ~19 ms over HTTP, against ~8 ms through the package and ~0.84 s for
-XFOIL; the container starts in about 2.6 s.
+**The page.** Upload a `.dat` file (Selig order, as in the UIUC database), pick a
+Reynolds number, and it draws the polar (cl, cd and cm against α, and cl against cd),
+the section (the file's points, the 18-number shape fit the networks see, and the
+closest airfoil they were trained on), and a table of checks: the file's rotation, the
+fit's error, unusual shape weights, the closest training airfoil and its distance. The
+shaded band is how much the five networks disagree; the closest-airfoil line is a
+distance in shape. Neither is a claim about error. Three example sections are built in.
+
+**The API.** `POST /polar` takes a section's coordinates (Selig order, any scale or
+rotation), a Reynolds number and, optionally, the angles; it returns the polar (cl, cd
+and cm, each with the spread of the five networks beside it) and the shape fit's
+diagnostics. Angles and Reynolds numbers outside the training grid are refused with a
+422, exactly as `predict_polar` refuses them. The page calls `predict_polar` in the same
+process, so both give the same numbers.
+
+**The image** is `python:3.14-slim` with the package, the CPU build of PyTorch and the
+five networks, built from the same `uv.lock` as everything else: 2.0 GB unpacked, 648 MB
+compressed. Its labels record the commit and the models' DVC hash (`docker inspect`).
+On 2026-11-10, `check_api.py` against the container reproduced the package's polars
+exactly (worst 0.000e+00 over 25 airfoils). The container answers its first request
+about 3 s after `docker run` (5 s when the image isn't cached in memory).
+
+**Speed** ([`results/m5_latency.md`](results/m5_latency.md)): one polar of 41 angles,
+on 125 polars (25 airfoils × 5 Reynolds numbers). XFOIL, run as the dataset was built,
+takes 1.2 s (median) and returns 85 % of the angles; the surrogate takes 10 ms on 16 CPU
+threads, 14 ms on 2 and 20 ms on 1, and returns all of them. That is the wait for one
+polar, not throughput: XFOIL parallelises across airfoils (the M2 dataset ran at 9.4
+sweeps a second on 20 threads), and the networks batch.
 
 **M2 — the polar dataset**
 
@@ -210,7 +233,7 @@ tests/       pytest: data-free tests, and the data gates (-m data)
 .github/     workflows/ci.yml: ruff and the data-free tests on every push
 NOTES.md     the lab notebook
 notebooks/   weekly checklists; the manual XFOIL keystroke record
-src/         airfoil_surrogate: features (the column contract), bundle (the saved model), geometry (coordinates → CST-18), surrogate (the served model, predict_polar), api (the HTTP layer); uiuc_io and xfoil from M1–M2
+src/         airfoil_surrogate: features (the column contract), bundle (the saved model), geometry (coordinates → CST-18), surrogate (the served model, predict_polar), api (the HTTP layer), ui (the page), corpus (the training shapes, for the closest airfoil); uiuc_io and xfoil from M1–M2
 Dockerfile   the serving image; .dockerignore keeps data/, .git and the caches out of its build
 ```
 
@@ -225,7 +248,7 @@ Dockerfile   the serving image; .dockerignore keeps data/, .git and the caches o
 - PyTorch is pinned in two dependency groups: `cu130` (the default, for the
   development machine) and `cpu` (for CI: `uv sync --no-group cu130 --group cpu`)
 - `[project]` lists what the serving package imports (NumPy, pandas, AeroSandbox,
-  FastAPI, uvicorn); the pipeline's own dependencies (LightGBM, MLflow, pyarrow, …)
+  FastAPI, uvicorn, Gradio, matplotlib); the pipeline's own dependencies (LightGBM, MLflow, pyarrow, …)
   are the `train` group. `uv sync` installs both; the image installs `[project]`
   and the `cpu` torch only
 - Docker Engine 29 for the image (Ubuntu's `docker.io` and `docker-buildx`)
@@ -242,8 +265,12 @@ Dockerfile   the serving image; .dockerignore keeps data/, .git and the caches o
 - **CI checks the code, not the numbers.** The runner has no GPU and no access to
   the data, so the data gates run on the development machine, by hand before
   every merge, until a public DVC remote exists (M6).
-- **The API is unauthenticated and unthrottled.** A demo on a free host, not a
-  service.
+- **The page and the API are unauthenticated and unthrottled.** A demo on a free
+  host, not a service.
+- **The page's band and closest-airfoil line are not calibrated.** The band is the
+  spread of the five networks; on a corpus airfoil four of the five trained on the
+  shape, so it is narrow. Whether either tracks error on new shapes is to be measured
+  after M5.
 - **Hyperparameter selection** used fold 0's validation split, whose training
   side overlaps other folds' test airfoils, so it is not nested. The effect is
   far below the noise, but it is stated.

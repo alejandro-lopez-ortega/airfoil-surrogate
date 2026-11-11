@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 
 from airfoil_surrogate.features import (
     ALPHA_RANGE,
+    DEFAULT_ALPHAS,
     RE_RANGE,
     TARGETS,
     OutsideTrainingGrid,
@@ -34,7 +35,6 @@ from airfoil_surrogate.features import (
 from airfoil_surrogate.surrogate import Surrogate, predict_polar
 
 DEFAULT_MODEL_DIR = "models/mlp_tuned_v2"
-DEFAULT_ALPHAS = np.arange(-5.0, 15.01, 0.5)      # the training grid: 41 values, exact halves
 
 try:
     __version__ = version("airfoil-surrogate")
@@ -144,7 +144,7 @@ def create_app(model_dir: str | os.PathLike | None = None) -> FastAPI:
     @app.post("/polar", response_model=PolarResponse)
     def polar(req: PolarRequest, request: Request) -> PolarResponse:
         s: Surrogate = request.app.state.surrogate
-        alphas = DEFAULT_ALPHAS if req.alphas is None else np.asarray(req.alphas, dtype=np.float64)
+        alphas = np.asarray(DEFAULT_ALPHAS) if req.alphas is None else np.asarray(req.alphas, dtype=np.float64)
         coords = np.asarray(req.coordinates, dtype=np.float64)
         try:
             polar, diag = predict_polar(s, coords, req.re, alphas, name=req.name)

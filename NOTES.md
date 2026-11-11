@@ -2312,4 +2312,93 @@ Second runs, files cached. `-X importtime` itself slows imports, so only the com
 
 **Into week 3:** Gradio on the API; the benchmark against XFOIL, which must say whether it measures the package or the API, and fix the thread count; the member spread as a confidence signal, measured.
 
-Hours: Mon ~2, Wed ~0.5 ⟨adjust⟩. Week total ~2.5 against ~7 budgeted.
+Hours: Mon ~2, Wed ~0.5. Week total ~2.5 against ~7 budgeted.
+
+## 2026-11-09 — M5 week 3, Monday: decisions revisited; Gradio in
+
+Checklist rewritten after going through the six decisions one by one; the first
+draft was over-scoped (`claude/M5_week3_checklist.md`). Week goal: a page where a
+user uploads a .dat and gets a polar, from the same container as the API; plus one
+speed table against XFOIL.
+
+### Decisions
+1. The page calls `predict_polar` directly, in-process. No HTTP between page and model.
+2. One program, one port: Gradio mounted on the FastAPI app at `/`; `/polar`, `/health`, `/docs` unchanged.
+3. Gradio in `[project]` (the served program now includes the page). Page code in `ui.py`; `api.py` untouched.
+4. Page: upload, log10 Re slider (5–7), alpha fixed to the training grid; cl, cd (log), cm vs alpha and cl vs cd; a band for the networks' disagreement; hollow markers where out of range; diagnostics table; CSV; three examples (n0012, clarky, e423).
+5. No error claims. Band labelled "disagreement between the five networks". Plus the closest training airfoil and its distance (geometry only). Calibration of either against error: parked after `m5`.
+   - My objection to the first proposal (five seeds on one fold): the served five differ by training data, not by seed, so a seed ensemble doesn't reproduce the real spread. And the corpus comes in families: what matters is how close the nearest relative in training is. Hence the distance.
+6. Benchmark, minimal: XFOIL vs `predict_polar` on 25 airfoils × 5 Re, surrogate at 16 / 2 / 1 threads.
+
+### Guesses
+- Gradio's image cost: Claude +150 MB unpacked; mine none.
+- Surrogate, one polar, 1 thread: Claude 22 ms; mine 34 ms (5 × 41 × 4.2M × 2 ≈ 1.7 GFLOP at ~50 GFLOP/s). Known: 8.41 ms at 16 threads; XFOIL 0.84 s (retries off) to ~1.3 s (retries on) per sweep.
+
+### Done
+- `uv add gradio` → 6.31.0.
+- `DEFAULT_ALPHAS` moved from `api.py` (numpy array) to `features.py` as a tuple of 41 floats; `api.py` wraps it in `np.asarray` at its one use; `test_api.py` imports it from `features` and uses `list(DEFAULT_ALPHAS)`.
+- 112 passed, ruff clean. The two `DLASCL` lines are LAPACK complaining about the zero-chord test's NaN matrix: expected.
+- `check_api.py`, host: worst 0.000e+00; median 13.5 ms (18.8 ms in week 2: run-to-run variation, nothing on the path changed).
+- Gradio hello mounted on FastAPI at `/ui`: works; `gr.File` hands the function a path.
+
+Hours: ⟨2⟩
+
+## 2026-11-10 — M5 week 3, Tue (and Wednesday's step): the page, the section plot, the image
+
+### The page
+- `src/airfoil_surrogate/ui.py` (page, plots, `create_ui_app`), `corpus.py` (training shapes, closest airfoil), `scripts/export_corpus_shapes.py`, `tests/test_ui.py`; examples n0012, clarky, e423 copied into `src/airfoil_surrogate/examples/`.
+- matplotlib moved from `train` to `[project]` (the page imports it). aerosandbox already pulls it in: `uv sync` reinstalled only the project.
+- Run: `uv run uvicorn airfoil_surrogate.ui:app` → page at `/`, API unchanged.
+- Section plot added (my idea): the file's points (normalised), the CST-18 fit the networks see, the closest training airfoil. The b707b lesson made visible: if the fit strays from the points, the polar is for the fit.
+
+### Closest training airfoil
+- `corpus_shapes_v2.csv`: 1,609 airfoils, 18 CST parameters each, from the v2 dataset; committed with the package.
+- Six airfoils are the same shape under two names (fx71l150/fx711530, goe525/goe523, goe802/goe801, naca642215/n64215, nacam3/m3, …), the leak_check twins; with the CSV at 10 significant digits a twin can come out ~1e-11 closer than the airfoil itself. Self-check fixed to accept any match within 1e-8.
+- **FINDING: leak_check's distance ignored the leading-edge term.** It used the 16 surface weights only; dropping the TE thickness was deliberate, dropping `le_weight` came along with it. Seen when e423 (large blunt nose) was drawn beside itself: the grey contour lacked the nose. Fixed: all 18 parameters stored and drawn; the distance includes the LE term and still excludes TE thickness. Thresholds (0.2 % same section, 0.5 % close relative) kept from leak_check, which measured them without the LE term. The September leak result has the same blind spot; not rerun.
+- A test checks `corpus.surfaces` against aerosandbox's `get_kulfan_coordinates` to 1e-12 on e423.
+
+### What the page shows (real model)
+- n0012, Re 1e6: cl(0) = 0, cl(5) ≈ 0.55 (XFOIL preflight 0.558), slope ≈ 0.11/deg, cl ≈ 1.38 at 15°; cd_min ≈ 0.0055. Band nearly invisible: n0012 is in the training set of four of the five networks.
+- **n0012 × 1.3 (15.6 % thick, not in the corpus): closest naca0015 at 0.30 % chord, exactly the half-thickness difference (0.6 % / 2).** cd_min ≈ 0.0063 (thicker, more form drag). Band still narrow: a close relative was in training (leak_check's 26 %).
+- cm on n0012 is not antisymmetric in alpha and wiggles −0.008 to +0.03, with a dip near 7°; on the 15.6 % section the dip moves to ~9.5°. A feature that shifts with thickness looks like XFOIL physics (transition/separation moving), not network noise. Parked: overlay n0012's XFOIL labels to tell which.
+- Screenshot: `results/figs/m5/ui_example.png` (n0012 × 1.3).
+- Tests: 132 passed, ruff clean.
+
+### The image (Wednesday's step)
+- Dockerfile: `CMD` runs `airfoil_surrogate.ui:app`; nothing else changed (Gradio and matplotlib arrive with `[project]`; examples and the shapes file live under `src/`). `.dockerignore`'s `data/` matches only the top-level folder.
+- Size, `airfoil-surrogate:m5w3`: compressed 648 MB (+48 MB on m5w2's 600); unpacked ~2.02 GB (+~140 MB). This Docker's "disk usage" column is compressed + unpacked (m5w2: 2.48 GB − 0.60 = 1.88, matching week 2's 1.8 GB). gradio itself 83 MB; its dependencies the rest. **Guess 1: Claude's +150 MB, hit.**
+- Cold start to the first `/health`: 4,964 ms cold, 3,202 ms warm (m5w2: 4,715 / 2,573).
+- Page in the container: same results as on the host (naca0015 at 0.30 %; examples load).
+- `check_api.py` against the container: worst 0.000e+00; median 15.4 ms.
+- Test stage: 131 passed, 1 skipped (the GPU-only test).
+- The week's gate, page served from the image, met Tuesday.
+
+Hours: ⟨1.25⟩
+
+## 2026-11-10 (evening) — Thursday's step: latency against XFOIL
+
+`scripts/bench_latency.py` → `results/m5_latency.md`, `results/m5_latency.csv`. The 25
+`check_api.py` airfoils × 5 Re = 125 polars of 41 angles; one polar at a time. XFOIL as the
+dataset was built (N=160, 10 s timeout, retries on); the surrogate through `predict_polar`
+from the .dat file, CPU, warm. Ryzen 9 9950X3D, WSL2, torch 2.13.0.
+
+| | median per polar | p90 | vs XFOIL |
+|---|---|---|---|
+| XFOIL | 1.202 s | 3.534 s | 1× |
+| surrogate, 16 threads | 10.3 ms | 13.1 ms | 117× |
+| surrogate, 2 threads | 13.9 ms | 15.3 ms | 86× |
+| surrogate, 1 thread | 20.3 ms | 21.2 ms | 59× |
+
+- XFOIL returned 85.2 % of the angles; 4 of 125 sweeps hit the 10 s timeout. By Re, 3e5 is
+  the slowest (1.69 s) and least converged (74 %): the same minimum the M2 Re de-risk found
+  on 10 Sep, on a different set of airfoils.
+- Threads barely help: 16 are only 2× faster than 1. 41 rows can't keep 16 cores busy.
+  A 2-vCPU host gives ~14 ms, ~86× XFOIL.
+- Guess (1 thread): mine 34 ms, Claude's 22 ms, actual 20.3 ms. The work estimate was right
+  (1.7 GFLOP); the core sustains ~85 GFLOP/s (Zen 5, AVX-512), not 50.
+- 16 threads: 10.3 ms here vs 8.41 ms on 27 Oct (n0012 only, 20 repeats); this is the median
+  over 125 different polars.
+- This is latency, one polar at a time, not throughput: M2 ran XFOIL at 9.4 sweeps/s on 20
+  workers, and the surrogate batches too.
+
+Week 3's gate met Tuesday; Mon–Thu done in two evenings. Hours: ⟨0.5⟩ for evening session
