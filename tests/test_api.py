@@ -16,7 +16,7 @@ import pytest
 import torch
 from fastapi.testclient import TestClient
 
-from airfoil_surrogate.api import create_app
+from airfoil_surrogate.api import RateLimiter, create_app
 from airfoil_surrogate.bundle import Standardizer, build_mlp, save_bundle
 from airfoil_surrogate.features import ALPHA_RANGE, DEFAULT_ALPHAS, FEATURES, RE_RANGE, TARGETS
 from airfoil_surrogate.surrogate import Surrogate, predict_polar
@@ -166,3 +166,67 @@ def test_a_missing_model_folder_fails_at_startup(tmp_path):
     a server that answers /health and fails on the first /polar."""
     with pytest.raises(ValueError), TestClient(create_app(tmp_path)):
         pass
+
+# --- the rate limit (M5 week 4) -------------------------------------------------
+
+class FakeClock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+def test_rate_limiter_is_off_at_zero():
+    rl = RateLimiter(0)
+    assert all(rl.wait("a") == 0.0 for _ in range(1000)) and not rl.calls
+
+
+def test_rate_limiter_is_per_client_and_its_window_slides():
+    clock = FakeClock()
+    rl = RateLimiter(3, window=60.0, clock=clock)
+    assert [rl.wait("a") for _ in range(3)] == [0.0, 0.0, 0.0]
+    assert rl.wait("a") == 60.0                  # the fourth call waits for the first to age out
+    assert rl.wait("b") == 0.0                   # another client is not affected
+    clock.t += 59.0
+    assert rl.wait("a") == 1.0
+    clock.t += 1.0
+    assert rl.wait("a") == 0.0                   # the first call has left the window
+
+
+def test_a_refused_call_is_not_counted():
+    clock = FakeClock()
+    rl = RateLimiter(1, window=10.0, clock=clock)
+    assert rl.wait("a") == 0.0
+    assert all(rl.wait("a") > 0 for _ in range(50))
+    clock.t += 10.0
+    assert rl.wait("a") == 0.0                   # hammering did not extend the wait
+
+
+def test_polar_is_limited_and_health_never_is(model_dir, body):
+    with TestClient(create_app(model_dir, rate_limit=3)) as c:
+        assert c.get("/health").json()["rate_limit"] == 3
+        codes = [c.post("/polar", json=body).status_code for _ in range(5)]
+        assert codes == [200, 200, 200, 429, 429]
+        r = c.post("/polar", json=body)
+        assert r.status_code == 429 and 1 <= int(r.headers["retry-after"]) <= 60
+        assert "3 polars a minute" in r.json()["detail"]
+        assert all(c.get("/health").status_code == 200 for _ in range(20))
+
+
+def test_the_limit_follows_the_last_forwarded_address(model_dir, body):
+    """Cloud Run appends the caller's address to X-Forwarded-For, so entries a caller
+    puts in front of it change nothing; a different last entry is a different caller."""
+    with TestClient(create_app(model_dir, rate_limit=2)) as c:
+        def call(xff):
+            return c.post("/polar", json=body, headers={"x-forwarded-for": xff}).status_code
+        assert [call("203.0.113.7"), call("203.0.113.7"), call("203.0.113.7")] == [200, 200, 429]
+        assert call("1.2.3.4, 203.0.113.7") == 429
+        assert call("9.9.9.9,203.0.113.7") == 429
+        assert call("203.0.113.8") == 200
+
+
+def test_no_limit_unless_asked(client, body):
+    """The default app, as every other test here uses it: AIRFOIL_RATE_LIMIT unset, no limit."""
+    assert client.get("/health").json()["rate_limit"] == 0
+    assert {client.post("/polar", json=body).status_code for _ in range(70)} == {200}

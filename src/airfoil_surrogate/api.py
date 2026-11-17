@@ -8,6 +8,7 @@ always the mean of the members (decision 1): there is no `members` field.
 
     uv run uvicorn airfoil_surrogate.api:app                  # from the repo root
     AIRFOIL_MODEL_DIR=/some/fold_dir uv run uvicorn ...       # another model folder
+    AIRFOIL_RATE_LIMIT=60 uv run uvicorn ...                  # at most 60 polars a minute per address
 
 The model folder is read from AIRFOIL_MODEL_DIR (default models/mlp_tuned_v2,
 relative to the working directory) when the app STARTS, not when the module is
@@ -16,13 +17,17 @@ imported, so importing this module never touches the disk.
 
 from __future__ import annotations
 
+import math
 import os
+import threading
+import time
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from importlib.metadata import PackageNotFoundError, version
 
 import numpy as np
 import torch
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from airfoil_surrogate.features import (
@@ -40,6 +45,45 @@ try:
     __version__ = version("airfoil-surrogate")
 except PackageNotFoundError:                     # a checkout that isn't installed
     __version__ = "0+unknown"
+
+class RateLimiter:
+    """At most `limit` calls per `window` seconds from one client; limit 0 switches it off.
+
+    A sliding window: each client's recent call times are kept, and the ones older
+    than the window dropped. It lives in this process's memory, which is enough for
+    one instance (the deployment runs with --max-instances 1)."""
+
+    def __init__(self, limit: int, window: float = 60.0, clock=time.monotonic):
+        self.limit, self.window, self.clock = int(limit), float(window), clock
+        self.calls: dict[str, deque[float]] = defaultdict(deque)
+        self.lock = threading.Lock()              # /polar runs in worker threads
+
+    def wait(self, key: str) -> float:
+        """0.0, and the call is counted; or the seconds until this client may call again."""
+        if self.limit <= 0:
+            return 0.0
+        now = self.clock()
+        with self.lock:
+            if len(self.calls) > 10_000:          # never grow without bound
+                self.calls.clear()
+            q = self.calls[key]
+            while q and now - q[0] >= self.window:
+                q.popleft()
+            if len(q) >= self.limit:
+                return self.window - (now - q[0])
+            q.append(now)
+            return 0.0
+
+
+def client_key(request: Request) -> str:
+    """Who is calling. Behind Cloud Run the socket's peer is Google's proxy, which
+    appends the address it saw to X-Forwarded-For: the LAST entry is the one a
+    caller cannot forge. With no proxy in front, the header is the caller's own and
+    the limit is only as honest as they are."""
+    xff = request.headers.get("x-forwarded-for")
+    if xff:
+        return xff.rsplit(",", 1)[-1].strip()
+    return request.client.host if request.client else "unknown"
 
 
 # --- what comes in, what goes out ------------------------------------------
@@ -99,15 +143,29 @@ class Health(BaseModel):
     commit: str
     device: str
     torch_threads: int
+    rate_limit: int
 
 
 # --- the app -----------------------------------------------------------------
 
-def create_app(model_dir: str | os.PathLike | None = None) -> FastAPI:
+def create_app(model_dir: str | os.PathLike | None = None, rate_limit: int | None = None) -> FastAPI:
     """Build the app around one model folder. The tests call this with a tiny
     folder; uvicorn uses the module-level `app`, which reads AIRFOIL_MODEL_DIR."""
     model_dir = model_dir or os.environ.get("AIRFOIL_MODEL_DIR", DEFAULT_MODEL_DIR)
+    if rate_limit is None:
+        rate_limit = int(os.environ.get("AIRFOIL_RATE_LIMIT", "0"))
+    limiter = RateLimiter(rate_limit)
 
+    def throttle(request: Request) -> None:
+        """A dependency of /polar only: /health, /docs and the page are never limited."""
+        wait = limiter.wait(client_key(request))
+        if wait > 0:
+            seconds = math.ceil(wait)
+            raise HTTPException(
+                status_code=429, headers={"Retry-After": str(seconds)},
+                detail=f"more than {limiter.limit} polars a minute from this address; "
+                       f"try again in {seconds} s")
+        
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         # Runs once, before the first request, and raises if the folder is wrong,
@@ -136,12 +194,13 @@ def create_app(model_dir: str | os.PathLike | None = None) -> FastAPI:
             commit=s.commit,
             device=str(s.device),
             torch_threads=torch.get_num_threads(),
+            rate_limit=limiter.limit,
         )
 
     # A plain `def`, not `async def`: FastAPI then runs it in a worker thread, so
     # the milliseconds torch spends never block the event loop that is answering
     # /health and everything else.
-    @app.post("/polar", response_model=PolarResponse)
+    @app.post("/polar", response_model=PolarResponse, dependencies=[Depends(throttle)])
     def polar(req: PolarRequest, request: Request) -> PolarResponse:
         s: Surrogate = request.app.state.surrogate
         alphas = np.asarray(DEFAULT_ALPHAS) if req.alphas is None else np.asarray(req.alphas, dtype=np.float64)
