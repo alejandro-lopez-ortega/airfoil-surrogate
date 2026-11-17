@@ -53,6 +53,8 @@ bar. Hollow red markers are predictions outside the range of values the networks
 trained on. The contour shows your file's points, the 18-number shape fit the networks actually
 see, and the closest airfoil they were trained on: if the fit strays from your points, the
 polar is for the fit, not for your file.
+
+This demo sleeps when nobody is using it: the first load after a quiet spell takes about 30 seconds.
 """
 
 
@@ -237,7 +239,7 @@ def create_ui_app(model_dir: str | os.PathLike | None = None) -> FastAPI:
     """The API app with the page attached at "/". The tests call this with a tiny model."""
     app = create_app(model_dir)
     page = build_ui(lambda: app.state.surrogate)
-    return gr.mount_gradio_app(app, page, path="/", allowed_paths=[str(EXAMPLES_DIR)])
+    return gr.mount_gradio_app(app, page, path="/", allowed_paths=[str(EXAMPLES_DIR)], max_file_size="1mb")
 
 
 app = create_ui_app()

@@ -7,7 +7,7 @@ number and an angle of attack, it predicts the lift, drag and pitching-moment
 coefficients XFOIL would compute, in a fraction of the time. It is trained on a
 purpose-built dataset of XFOIL polars over the UIUC Airfoil Coordinate Database.
 
-**Status:** M4 complete, tag `m4` (2026-10-20); M5, serving, in progress. Every decision and finding is recorded, dated, in [`NOTES.md`](NOTES.md).
+**Status:** M5 complete, tag `m5` (2026-11-17). **Live demo: https://airfoil-surrogate-504062016617.us-west1.run.app** (it sleeps when idle; the first load takes about 30 s). Every decision and finding is recorded, dated, in [`NOTES.md`](NOTES.md).
 
 | milestone | what | state |
 |---|---|---|
@@ -16,7 +16,7 @@ purpose-built dataset of XFOIL polars over the UIUC Airfoil Coordinate Database.
 | M2 | the polar dataset | done — [data card v1](docs/DATA_CARD.md) |
 | M3 | surrogate models, benchmarked | done — tag `m3`: [write-up](results/m3_summary.md), [results](results/m3_models_v2.md), [data card v2](docs/DATA_CARD_v2.md) |
 | M4 | reproducibility: a clean clone reproduces M3's metrics | done — tag `m4`: data and models under DVC; parameters in `configs/train.toml`; runs recorded in MLflow; `pytest -m data` reproduces M3 from a clean clone; ruff and tests in CI |
-| M5 | serving the surrogate | in progress — the serving path as a package (`airfoil_surrogate.surrogate.predict_polar`); a web page and the API (`POST /polar`, `GET /health`) in one Docker image that reproduces the package's polars exactly; ~86× faster than XFOIL per polar on 2 CPU threads ([latency](results/m5_latency.md)); deployment to follow |
+| M5 | serving the surrogate | done — tag `m5`: the serving path as a package (`predict_polar`); a web page and the API (`POST /polar`, `GET /health`) in one Docker image; deployed on Google Cloud Run ([live](https://airfoil-surrogate-504062016617.us-west1.run.app)); ~86× faster than XFOIL per polar on 2 CPU threads ([latency](results/m5_latency.md)) |
 
 ---
 
@@ -93,7 +93,7 @@ git clone https://github.com/alejandro-lopez-ortega/airfoil-surrogate.git
 cd airfoil-surrogate
 uv sync
 dvc pull                        # data/raw, data/processed, models (-r backup off the dev machine)
-uv run pytest -m "not data"     # the code: 132 tests, under a minute, no data needed
+uv run pytest -m "not data"     # the code: 138 tests, under a minute, no data needed
 uv run pytest -m data           # the M3 numbers and the serving path: 10 gates, about 6 minutes on the GPU
 uv run scripts/check_serving.py models/mlp_tuned_v2 results/m3_oof_mlp_tuned_v2.parquet   # the serving path reproduces M3 from the .dat files
 ```
@@ -135,6 +135,7 @@ docker build -t airfoil-surrogate \
     --build-arg MODELS_MD5=$(grep -m1 md5 models.dvc | awk '{print $NF}') .
 docker run --rm -p 8000:8000 airfoil-surrogate   # the page and the API, from the image
 docker build --target test .                     # the data-free tests, inside the build
+scripts/deploy_cloudrun.sh                       # build from a clean commit, push, deploy to Cloud Run (needs gcloud and the project)
 ```
 
 **The page.** Upload a `.dat` file (Selig order, as in the UIUC database), pick a
@@ -159,12 +160,14 @@ On 2026-11-10, `check_api.py` against the container reproduced the package's pol
 exactly (worst 0.000e+00 over 25 airfoils). The container answers its first request
 about 3 s after `docker run` (5 s when the image isn't cached in memory).
 
+**The deployment** runs the image on Google Cloud Run, in us-west1: 2 vCPU, 1 GiB, at most one instance, asleep when nobody is using it. `scripts/deploy_cloudrun.sh` refuses uncommitted changes, builds the image, tags it with the commit, pushes it to Artifact Registry and deploys it. On 2026-11-17, `check_api.py --url` against the live service reproduced the package's polars within 1.5e-08 (4.8e-07 on the first revision, which ran on a different host). One polar takes about 100 ms of server time there, 5–7× the development machine. A visit after a quiet spell waits about 30 s while the instance starts (four wake-ups measured, 29–31 s). Google's free monthly allowance covers about 25 busy hours of the instance.
+
 **Speed** ([`results/m5_latency.md`](results/m5_latency.md)): one polar of 41 angles,
 on 125 polars (25 airfoils × 5 Reynolds numbers). XFOIL, run as the dataset was built,
 takes 1.2 s (median) and returns 85 % of the angles; the surrogate takes 10 ms on 16 CPU
 threads, 14 ms on 2 and 20 ms on 1, and returns all of them. That is the wait for one
 polar, not throughput: XFOIL parallelises across airfoils (the M2 dataset ran at 9.4
-sweeps a second on 20 threads), and the networks batch.
+sweeps a second on 20 threads), and the networks batch. Those figures compare both programs on the development machine; on Cloud Run's two vCPUs a polar takes about 100 ms of server time, and XFOIL was not timed there.
 
 **M2 — the polar dataset**
 
@@ -253,6 +256,7 @@ Dockerfile   the serving image; .dockerignore keeps data/, .git and the caches o
   and the `cpu` torch only
 - Docker Engine 29 for the image (Ubuntu's `docker.io` and `docker-buildx`)
 - Developed on an RTX 5090 under WSL2
+- gcloud CLI for the deployment: Google Cloud project `project-bc3b68b8-da7e-45c2-8cf`, region us-west1, Artifact Registry repository `airfoil`
 
 ## Known limitations
 
@@ -265,8 +269,7 @@ Dockerfile   the serving image; .dockerignore keeps data/, .git and the caches o
 - **CI checks the code, not the numbers.** The runner has no GPU and no access to
   the data, so the data gates run on the development machine, by hand before
   every merge, until a public DVC remote exists (M6).
-- **The page and the API are unauthenticated and unthrottled.** A demo on a free
-  host, not a service.
+- **The live demo is a demo, not a service.** It is unauthenticated; `/polar` accepts 60 calls a minute per address; one instance sleeps when idle and takes about 30 s to wake; reloading the page forgets the uploaded file. It runs on Google's Free Trial, which ends in February 2027.
 - **The page's band and closest-airfoil line are not calibrated.** The band is the
   spread of the five networks; on a corpus airfoil four of the five trained on the
   shape, so it is narrow. Whether either tracks error on new shapes is to be measured

@@ -2382,12 +2382,12 @@ Hours: ⟨1.25⟩
 dataset was built (N=160, 10 s timeout, retries on); the surrogate through `predict_polar`
 from the .dat file, CPU, warm. Ryzen 9 9950X3D, WSL2, torch 2.13.0.
 
-| | median per polar | p90 | vs XFOIL |
-|---|---|---|---|
-| XFOIL | 1.202 s | 3.534 s | 1× |
-| surrogate, 16 threads | 10.3 ms | 13.1 ms | 117× |
-| surrogate, 2 threads | 13.9 ms | 15.3 ms | 86× |
-| surrogate, 1 thread | 20.3 ms | 21.2 ms | 59× |
+|                       | median per polar | p90     | vs XFOIL |
+| --------------------- | ---------------- | ------- | -------- |
+| XFOIL                 | 1.202 s          | 3.534 s | 1×       |
+| surrogate, 16 threads | 10.3 ms          | 13.1 ms | 117×     |
+| surrogate, 2 threads  | 13.9 ms          | 15.3 ms | 86×      |
+| surrogate, 1 thread   | 20.3 ms          | 21.2 ms | 59×      |
 
 - XFOIL returned 85.2 % of the angles; 4 of 125 sweeps hit the 10 s timeout. By Re, 3e5 is
   the slowest (1.69 s) and least converged (74 %): the same minimum the M2 Re de-risk found
@@ -2400,5 +2400,105 @@ from the .dat file, CPU, warm. Ryzen 9 9950X3D, WSL2, torch 2.13.0.
   over 125 different polars.
 - This is latency, one polar at a time, not throughput: M2 ran XFOIL at 9.4 sweeps/s on 20
   workers, and the surrogate batches too.
+- pytest -m data on m5-ui before the merge: 10 passed in 397 s.
 
 Week 3's gate met Tuesday; Mon–Thu done in two evenings. Hours: ⟨0.5⟩ for evening session
+
+## 2026-11-16 — M5 week 4, Monday: rehearsal at home, the account, the image online, deployed (Mon–Wed in one session)
+
+Checklist: `claude/M5_week4_checklist.md`. The week's gate passed on Monday.
+
+### Decisions (all agreed)
+1. Deploy last week's image (`m5w3`) unchanged first; changes ship as later revisions.
+2. Build on my machine, push to Artifact Registry. No build on Google's side (the models come from DVC).
+3. us-west1, 2 vCPU, 1 GiB, max one instance, concurrency 20, sleeps when idle.
+4. Three cost stops: Free Trial, $5 spend cap on Cloud Run, one instance at most.
+5. Rate limit on /polar: 60 a minute per address (AIRFOIL_RATE_LIMIT).
+6. Deploys go through scripts/deploy_cloudrun.sh: refuses a dirty tree, image tagged with the commit.
+
+### Guesses, before any number
+| | mine | Claude's | measured |
+|---|---|---|---|
+| 1. cold start on Cloud Run | 5 s | 12 s | pending (sleep test, Tue) |
+| 2. check_api.py vs Cloud Run | not zero, < 1e-5 ✓ | not zero, ~1e-6 ✓ | **4.768e-07** |
+| 3. server time, one polar, 2 vCPU | 30 ms ✗ | 60 ms ✗ (closer) | **~100 ms** |
+
+Reference for 3 on this machine: 13.9 ms per polar at 2 threads (bench_latency, model only).
+
+### Cloud Run's limits, rehearsed with Docker at home
+| run | torch_threads | median | p90 | worst |
+|---|---|---|---|---|
+| A: --cpus 2 --memory 1g | 16 | 91.5 ms | 178.4 ms | 0 |
+| B: same + OMP_NUM_THREADS=2 | 2 | 18.9 ms | 19.9 ms | 0 |
+
+- Left alone, torch counts the machine's 16 cores and runs ~5× slower inside a 2-CPU limit.
+- 2 threads vs 16 changes no digit on this CPU (worst 0 in both).
+- Memory after 25 polars: 556 MiB of 1 GiB.
+- Idle tab: nothing pending 10 s after a compute. An open page doesn't keep the instance awake.
+
+### Setup
+- GitHub token had expired (`git pull`: "Invalid username or token"). New classic token, scopes repo + workflow, expiry after 20 Dec. Old one cleared with `git credential reject`.
+- Committed the week 3 and week 4 checklists into `notebooks/`.
+- gcloud 593.0.0 (apt, google-cloud-cli).
+- Google Cloud account `airfoilsurrogate@gmail.com`, Free Trial from 16 Nov ($300, 90 days, ends ~14 Feb 2027). Asked for a card as an identity check.
+- Google created an organization (`airfoilsurrogate-org`) with "My First Project". The console's New project form didn't create a project (no notification), so My First Project was renamed `airfoil-surrogate`. ID: `project-bc3b68b8-da7e-45c2-8cf` (permanent).
+- New organizations may block granting access to everyone (domain restricted sharing), so the service is made public with `--no-invoker-iam-check` instead of `--allow-unauthenticated`.
+- `gcloud init --no-launch-browser`; its Compute Engine error is harmless (we don't use Compute Engine). Region us-west1; Cloud Run and Artifact Registry APIs enabled.
+- Artifact Registry repository `airfoil`, us-west1. `m5w3` pushed in 3 min 59 s (~650 MB).
+- Spend cap: "Spend cap enforcement" is offered, but the Scope step shows no project to choose ("limited to one single eligible project"), both before and after the deploy. Likely the billing data lags. Retry Thu/Fri; the Free Trial is the stop meanwhile.
+
+### Deployed
+- `gcloud run deploy` of `m5w3`: us-west1, 2 vCPU, 1 GiB, max 1 instance, concurrency 20, `--no-invoker-iam-check`, `--port 8000`.
+- URL: https://airfoil-surrogate-504062016617.us-west1.run.app (the older format also works: https://airfoil-surrogate-q3njxh5vhq-uw.a.run.app).
+- /health: n_members 5, commit a90ac43, device cpu, torch_threads **4** on 2 vCPU (Cloud Run's default).
+- **GATE: `check_api.py --url` → worst 4.768e-07** (log10_cd), 21× under the 1e-5 bar. Not zero: Google's chip sums the matrix products in a different order. Median round trip 210 ms from home (a new encrypted connection per call).
+- Server time per polar (curl: first byte − tls − one round trip; 10 calls each):
+  | threads | median | range |
+  |---|---|---|
+  | 4 (default) | 95 ms | 82–110 |
+  | 2 (OMP_NUM_THREADS=2) | 109 ms | 99–131 (first call 379 ms: new revision warming up) |
+  2 threads didn't help on Cloud Run, unlike Docker's --cpus 2 at home → reverted to the default 4 (`--remove-env-vars`). The deploy script needs no thread setting. One polar is ~5–7× slower than on the Ryzen.
+- The page works on the phone over mobile data: examples, polar, CSV, https.
+- Memory ~70 % of 1 GiB (home: 556 MiB). Files written by the app (uploads, CSVs, caches) count as memory on Cloud Run. Go to `--memory 2Gi` if it nears 90 % or the logs show out-of-memory restarts.
+
+### Left for the week
+- Tue morning: the sleep test (cold start, guess 1; what a tab left open does).
+- Thursday's step: rate limit, upload cap, intro sentence, deploy script → a new revision; spend cap retried.
+- Friday's step: README, NOTES, `pytest -m data`, merge, deploy from `main`, tag `m5`.
+
+Hours: ~1.5 (15:11–16:38).
+
+## 2026-11-17 — M5 week 4, Tuesday: the sleep test; rate limit, deploy script, revision 4 (Thursday's step); written up
+
+### The sleep test, from the logs
+- `curl /health` at 12:20: 0.39 s, so the server was already awake. The logs show why: it woke at 12:18 when I reloaded the old tab on my phone.
+- Startups (`gcloud run services logs read … --log-filter='textPayload:"Application startup complete"'`), UTC:
+  00:17, 00:28, 00:32 (revisions 1–3, Mon), 01:15, 01:41, 02:08 (visits, mostly my wife), nothing for 18 hours, 20:18 (me, today).
+- **Cold start = the wait of each request that woke the server** (`gcloud logging read … httpRequest.latency>"3s"`):
+  28.9, 28.9, 30.0, 31.3 s → **~30 s**. Guess 1: neither (Claude's 12 s closer than my 5 s).
+  At home the container starts in 3–5 s. On Cloud Run: ~2 GB of image over Google's network, and Python, torch, aerosandbox and Gradio imported on vCPUs 5–7× slower than the Ryzen.
+- Decision: no fix this week. One instance kept awake would cost ~$19/month; a smaller image without torch (numpy forward pass) stays parked. The page and the README say ~30 s. Each cold start costs ~60 vCPU-s; the free allowance covers ~3,000 a month.
+- This morning's slow reload on the phone was this cold start, not the page's size.
+- A reload forgets the uploaded file. *Compute polar* with no file gives the page's own refusal ("Upload a .dat file…"), which the log shows as a full gr.Error traceback.
+
+### Thursday's step, done today
+- Branch `m5-deploy`.
+- `api.py`: `RateLimiter` (sliding window, per address, in memory; off unless `AIRFOIL_RATE_LIMIT` is set) and `client_key` (the LAST entry of X-Forwarded-For: Cloud Run appends the caller's real address, so entries a caller adds in front don't help). A dependency of `/polar` only; `/health` reports `rate_limit`. A refused call gets 429 with `Retry-After`.
+- `ui.py`: uploads capped at 1 MB (on Cloud Run uploaded files sit in memory); intro sentence: the first load after a quiet spell takes about 30 s.
+- `tests/test_api.py`: six tests. `pytest -m "not data"`: **138 passed** (132 + 6). Test stage of the image builds.
+- `scripts/deploy_cloudrun.sh`: refuses a dirty tree; builds, tags the image with the commit, pushes, deploys (us-west1, 2 vCPU, 1 GiB, max 1 instance, concurrency 20, `AIRFOIL_RATE_LIMIT=60`, `--no-invoker-iam-check`). No thread setting: Cloud Run's default 4 measured faster than 2.
+- Deployed: image `:865a97b`, revision `airfoil-surrogate-00004-lb7`. `/health`: rate_limit 60. (Its `commit` field still says a90ac43: that's the commit stored in the five network files, the code that trained them. The running code's commit is the image tag.)
+- **429 check:** 65 calls in a row, each with a different fake X-Forwarded-For → 60 × 200, then 5 × 429. The limit counts by the real address.
+- **Gate on revision 4: worst 1.490e-08** (cd), against 4.768e-07 on revision 1. Same image and code; most likely a different host CPU. "Not exactly zero" depends on which machine Google picks; both are far under 1e-5.
+- Spend cap: set: cloud-run-cap, $5
+
+### Written up, merged
+- README: status line with the live URL; M5 row done; 138 tests; `deploy_cloudrun.sh` in the Serving block; a Deployment paragraph (Cloud Run settings, gate, ~100 ms per polar, ~30 s cold start, free allowance); the Speed paragraph says where it was measured; the limitations bullet for the live demo; gcloud and the project under Environment.
+- `pytest -m data`: 10 passed in 414 s, on the branch before the merge.
+
+### M5, closed
+- Definition of done (August roadmap): FastAPI endpoint, Dockerized ✔; Gradio UI ✔; latency benchmark vs XFOIL ✔; deployed to a free or ~$5/month host ✔ (Cloud Run, Free Trial; free allowance ~25 busy hours a month).
+- Guesses, week 4: 1 neither (Claude closer); 2 both; 3 neither (Claude closer). M5 overall: mine 6 of 11, Claude's 5 of 11.
+- Week 4 hours: Mon ~1.5, Tue ~1. M5 total ≈ ⟨⟩.
+
+Hours today: ~1.
