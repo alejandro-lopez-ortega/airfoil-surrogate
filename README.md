@@ -235,7 +235,7 @@ scripts/     the pipeline, one script per step
 tests/       pytest: data-free tests, and the data gates (-m data)
 .github/     workflows/ci.yml: ruff and the data-free tests on every push
 NOTES.md     the lab notebook
-notebooks/   weekly checklists; the manual XFOIL keystroke record
+notebooks/   the manual XFOIL keystroke record
 src/         airfoil_surrogate: features (the column contract), bundle (the saved model), geometry (coordinates → CST-18), surrogate (the served model, predict_polar), api (the HTTP layer), ui (the page), corpus (the training shapes, for the closest airfoil); uiuc_io and xfoil from M1–M2
 Dockerfile   the serving image; .dockerignore keeps data/, .git and the caches out of its build
 ```

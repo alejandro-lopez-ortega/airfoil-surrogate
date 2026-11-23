@@ -1265,7 +1265,7 @@ M3 week 2, evening, a day ahead of plan. Closes the decision Session C left open
 
 `STOP_METRIC = "val_mae"`, from here on — seed study, five-fold run, Friday's sweep.
 
-Why: under val MSE one airfoil (b707b, 128 sigma, ill-conditioned CST fit) was 43% of the stopping criterion. MAE gives every row linear pull instead of quadratic, and it is the metric we report. Same move as in CFD: don't declare convergence off a global residual that one unimportant corner of the mesh dominates — watch the quantities you will report. (The morning's StarCCM+ review with the intern: residuals flat because of one small region irrelevant to the reported results.)
+Why: under val MSE one airfoil (b707b, 128 sigma, ill-conditioned CST fit) was 43% of the stopping criterion. MAE gives every row linear pull instead of quadratic, and it is the metric we report. Same move as in CFD: don't declare convergence off a global residual that one unimportant corner of the mesh dominates — watch the quantities you will report.
 
 Scope: STOPPING only. The training loss stays MSE (decision 5). Down-weighting bad rows in training — Huber — is a different question (it changes what the model learns, not which epoch is kept) and stays parked. MAE excludes nothing: b707b still counts, linearly.
 
@@ -1436,7 +1436,7 @@ GAP_MAX NOT set; step 3 NOT run.
 
 ## 2026-09-24 Session E — v2: screens, card, dataset, both models 
 
-M3 week 2. A hard day at work (a CFD case that blew up at every start), planned as a light session, turned into the full v2 build. Everything below is committed.
+M3 week 2. Planned as a light session, turned into the full v2 build. Everything below is committed.
 
 ### Point coverage: two screens, not one
 
@@ -1543,7 +1543,7 @@ Top ten all at 1e5 / 3e5; goe531 and l1003 appear at both; Göttingen recurs (go
 - The sweep (week-2 gate item still open) and the one comparison table with NeuralFoil and error correlation (the other).
 ## 2026-09-25 Session F — Seed study v2, the sweep, the tuned MLP, the table 
 
-M3 week 2. Started after solving the intern's CFD case in the morning. Closes the week-2 gate: the sweep (chosen on validation only, 30 of 30 runs recorded) and the one comparison table.
+M3 week 2. Closes the week-2 gate: the sweep (chosen on validation only, 30 of 30 runs recorded) and the one comparison table.
 
 ### Seed study on v2 (v0, fold 0)
 
@@ -2017,8 +2017,7 @@ folds, today) · pytest and ruff in GitHub Actions: week 3.
 
 ## 2026-10-26 — M5 week 1, Monday: decisions; features, bundle and geometry into the package
 
-Branch `m5-package`. Mon–Wed of the week's plan done in one evening. Checklist:
-`claude/M5_week1_checklist.md`.
+Branch `m5-package`. Mon–Wed of the week's plan done in one evening. 
 
 ### Decisions, confirmed before any code
 
@@ -2167,7 +2166,7 @@ Hours today: ⟨1⟩
 
 ## 2026-11-02 — M5 week 2, Monday: the API, the `train` group, the image (Mon–Wed in one session)
 
-Branch `m5-api`. Checklist: `claude/M5_week2_checklist.md`. The week's gate passed on Monday.
+Branch `m5-api`. The week's gate passed on Monday.
 
 ### Decisions, confirmed before any code
 
@@ -2317,7 +2316,7 @@ Hours: Mon ~2, Wed ~0.5. Week total ~2.5 against ~7 budgeted.
 ## 2026-11-09 — M5 week 3, Monday: decisions revisited; Gradio in
 
 Checklist rewritten after going through the six decisions one by one; the first
-draft was over-scoped (`claude/M5_week3_checklist.md`). Week goal: a page where a
+draft was over-scoped. Week goal: a page where a
 user uploads a .dat and gets a polar, from the same container as the API; plus one
 speed table against XFOIL.
 
@@ -2406,7 +2405,7 @@ Week 3's gate met Tuesday; Mon–Thu done in two evenings. Hours: ⟨0.5⟩ for 
 
 ## 2026-11-16 — M5 week 4, Monday: rehearsal at home, the account, the image online, deployed (Mon–Wed in one session)
 
-Checklist: `claude/M5_week4_checklist.md`. The week's gate passed on Monday.
+The week's gate passed on Monday.
 
 ### Decisions (all agreed)
 1. Deploy last week's image (`m5w3`) unchanged first; changes ship as later revisions.
@@ -2438,7 +2437,6 @@ Reference for 3 on this machine: 13.9 ms per polar at 2 threads (bench_latency, 
 
 ### Setup
 - GitHub token had expired (`git pull`: "Invalid username or token"). New classic token, scopes repo + workflow, expiry after 20 Dec. Old one cleared with `git credential reject`.
-- Committed the week 3 and week 4 checklists into `notebooks/`.
 - gcloud 593.0.0 (apt, google-cloud-cli).
 - Google Cloud account `airfoilsurrogate@gmail.com`, Free Trial from 16 Nov ($300, 90 days, ends ~14 Feb 2027). Asked for a card as an identity check.
 - Google created an organization (`airfoilsurrogate-org`) with "My First Project". The console's New project form didn't create a project (no notification), so My First Project was renamed `airfoil-surrogate`. ID: `project-bc3b68b8-da7e-45c2-8cf` (permanent).
@@ -2473,7 +2471,7 @@ Hours: ~1.5 (15:11–16:38).
 ### The sleep test, from the logs
 - `curl /health` at 12:20: 0.39 s, so the server was already awake. The logs show why: it woke at 12:18 when I reloaded the old tab on my phone.
 - Startups (`gcloud run services logs read … --log-filter='textPayload:"Application startup complete"'`), UTC:
-  00:17, 00:28, 00:32 (revisions 1–3, Mon), 01:15, 01:41, 02:08 (visits, mostly my wife), nothing for 18 hours, 20:18 (me, today).
+  00:17, 00:28, 00:32 (revisions 1–3, Mon), 01:15, 01:41, 02:08 (visits), nothing for 18 hours, 20:18 (me, today).
 - **Cold start = the wait of each request that woke the server** (`gcloud logging read … httpRequest.latency>"3s"`):
   28.9, 28.9, 30.0, 31.3 s → **~30 s**. Guess 1: neither (Claude's 12 s closer than my 5 s).
   At home the container starts in 3–5 s. On Cloud Run: ~2 GB of image over Google's network, and Python, torch, aerosandbox and Gradio imported on vCPUs 5–7× slower than the Ryzen.
@@ -2502,3 +2500,16 @@ Hours: ~1.5 (15:11–16:38).
 - Week 4 hours: Mon ~1.5, Tue ~1. M5 total ≈ ⟨⟩.
 
 Hours today: ~1.
+
+## 2026-11-23 — M6 week 1: decisions
+
+M6 = public release, due 20 Dec; working deadline 17 Dec.
+
+1. **Code license: MIT**, covering the five trained networks in `models/` too. The dataset stays CC BY 4.0.
+2. **Calibration:** this week, error against distance to the closest training airfoil, from the committed predictions; the nested run if there's room after the write-up outline.
+3. **Public data:** the existing B2 bucket goes public; a read-only HTTP remote becomes the DVC default, `localstore` stays the default on this machine.
+4. **What goes public:** the repo with its history and these notes, minus a few personal lines; the weekly checklists come out of the tree (they stay in history).
+5. **Where the write-up lives:** decided in the week of 7 Dec; `docs/WRITEUP.md` meanwhile.
+
+- History check: gitleaks 8.30.1, 98 commits, no leaks. `.dvc/config.local` never committed. One identity in the commits (personal address). Largest files ever committed: nine results parquet files, 2–12 MB each, ~75 MB in all; no data or models.
+- Tidied for release: three work references, one family reference; the weekly checklists untracked and ignored.
