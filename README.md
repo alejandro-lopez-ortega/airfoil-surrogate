@@ -282,4 +282,4 @@ Dockerfile   the serving image; .dockerignore keeps data/, .git and the caches o
 
 The generated dataset: CC BY 4.0, with the upstream terms of the UIUC database
 and XFOIL — see [data card §1](docs/DATA_CARD_v2.md#1-dataset-summary).
-Code: ⟨choose⟩.
+Code and the trained networks in `models/`: MIT ([LICENSE](LICENSE)).
