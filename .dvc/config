@@ -1,7 +1,9 @@
 [core]
-    remote = localstore
+    remote = public
 ['remote "localstore"']
     url = /home/alopezor/dvc-store/airfoil-surrogate/
 ['remote "backup"']
     url = s3://airfoil-surrogate-dvc/dvc
     endpointurl = https://s3.us-west-004.backblazeb2.com
+['remote "public"']
+    url = https://airfoil-surrogate-dvc.s3.us-west-004.backblazeb2.com/dvc
