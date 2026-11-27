@@ -2513,3 +2513,6 @@ M6 = public release, due 20 Dec; working deadline 17 Dec.
 
 - History check: gitleaks 8.30.1, 98 commits, no leaks. `.dvc/config.local` never committed. One identity in the commits (personal address). Largest files ever committed: nine results parquet files, 2–12 MB each, ~75 MB in all; no data or models.
 - Tidied for release: three work references, one family reference; the weekly checklists untracked and ignored.
+- Public data: B2 bucket `airfoil-surrogate-dvc` made public (24 Nov). Caps page shows storage and download caps only, both No Cap (transactions are free). DVC remote `public` (HTTPS, read-only) is the project default (`df03e39`); `localstore` stays the default on this machine via `.dvc/config.local`.
+- **Gate:** fresh clone of `m6-release`, no `config.local`, `uv sync`, `dvc pull` from the public bucket, `uv run pytest -m data`: 10 passed in 522 s.
+Download cap $1/day (101 GB: 1 GB free daily, then $0.01/GB); storage uncapped. The gate's pull showed as 147 MB.

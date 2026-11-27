@@ -193,6 +193,10 @@ def by_distance(err: pd.DataFrame, dist: pd.Series, label: str) -> pd.DataFrame:
 
 
 def fmt(tab: pd.DataFrame) -> str:
+    tab = tab.copy()
+    for c in tab.columns:
+        if pd.api.types.is_integer_dtype(tab[c]):
+            tab[c] = tab[c].map("{:,}".format)
     return tab.to_markdown(floatfmt=".4g")
 
 
@@ -214,6 +218,17 @@ def cmd_distance(_args) -> None:
     table = dist.join(per_af, how="inner")
     assert len(table) == len(dist), "the predictions and the dataset have different airfoils"
 
+    w = table["cl"] * table["rows"]
+    leak_rows = []
+    for t in (corpus.SAME_SECTION, corpus.CLOSE_RELATIVE):
+        on, off = table["d_other"] < t, table["d_other_noLE"] < t
+        leak_rows.append({"within (chord)": t, "airfoils, LE term on": int(on.sum()),
+                          "airfoils, LE term off (leak_check)": int(off.sum()),
+                          "cl MAE without them, LE on": float(w[~on].sum() / table["rows"][~on].sum()),
+                          "cl MAE without them, LE off": float(w[~off].sum() / table["rows"][~off].sum())})
+    leak = pd.DataFrame(leak_rows).set_index("within (chord)")
+    cl_all = float(w.sum() / table["rows"].sum())
+    print(f"twins in another fold, both distances (cl MAE, all airfoils: {cl_all:.4f})\n{leak.to_string()}\n")
     rho = table["d_train"].corr(table["cl"], method="spearman")
     rho_cd = table["d_train"].corr(table["log10_cd"], method="spearman")
     rho_cm = table["d_train"].corr(table["cm"], method="spearman")
@@ -235,6 +250,8 @@ def cmd_distance(_args) -> None:
         f"- distance: the page's measure (corpus.py), LE term included, TE thickness excluded; "
         f"to the train split of that airfoil's fold, as run_cv drew it\n- per-airfoil table: `{out_csv}`\n\n"
         f"## Gate\n\n{gate.replace(chr(10), '  ' + chr(10))}\n\n"
+        f"## The leak check, with the page's distance\n\nAirfoils with a twin in another fold. "
+        f"cl MAE over all airfoils: {cl_all:.4f}.\n\n{fmt(leak)}\n\n"
         f"## Error by distance\n\nDistance quantiles: 10 % {q[0.1]:.4f}, median {q[0.5]:.4f}, "
         f"90 % {q[0.9]:.4f} chord.\n\n{fmt(tab)}\n\n"
         f"Rank correlation, per airfoil, distance against MAE: cl {rho:.3f}, log10_cd {rho_cd:.3f}, "
@@ -368,13 +385,18 @@ def cmd_band(_args) -> None:
             "median error / median spread": float(np.median(err) / np.median(s)),
             "error ≤ spread": float((err <= s).mean()),
             "error ≤ 2 × spread": float((err <= 2 * s).mean()),
+            # the factor k for which error ≤ k × spread on 68 % and 95 % of rows: what turns the band into an interval
+            "k for 68 %": float(np.quantile(err / np.maximum(s, 1e-12), 0.68)),
+            "k for 95 %": float(np.quantile(err / np.maximum(s, 1e-12), 0.95)),
         })
         if t == "cl":
-            qb = pd.qcut(s, 5)
-            quint = e.assign(q=qb).groupby("q", observed=True).agg(
-                rows=("err", "size"), **{"mean spread": ("s", "mean"), "cl MAE": ("err", "mean")})
+            qb = pd.qcut(s, 5, labels=False)
+            quint = e.assign(q=qb).groupby("q").agg(
+                rows=("err", "size"), lo=("s", "min"), hi=("s", "max"),
+                **{"mean spread": ("s", "mean"), "cl MAE": ("err", "mean")})
             quint["MAE / spread"] = quint["cl MAE"] / quint["mean spread"]
-            quint.index = [f"{i + 1} ({iv.left:.4f}–{iv.right:.4f})" for i, iv in enumerate(quint.index)]
+            quint.index = [f"{i + 1} ({r.lo:.4f}–{r.hi:.4f})" for i, r in zip(quint.index, quint.itertuples(), strict=True)]
+            quint = quint.drop(columns=["lo", "hi"])
             quint.index.name = "spread quintile (cl)"
     band = pd.DataFrame(band_rows).set_index("target")
     print(f"does the spread track the error of the average?\n{band.to_string()}\n")
