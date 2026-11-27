@@ -38,7 +38,10 @@ def main() -> None:
         sys.exit(f"STOP: {DATASET} or {OOF} not found. Run from the repo root.")
     df = pd.read_parquet(DATASET)
     df["airfoil"] = df["airfoil"].astype(str)
-    af = df.groupby("airfoil", sort=True)[CST_COLS + ["fold"]].first()
+    # what the distance leaves out, beside each pair: trailing-edge thickness (a network input, but
+    # not in the distance) and how far the raw file is from its CST fit (which no input carries)
+    extra = [c for c in ("fit_max_dy",) if c in df.columns]
+    af = df.groupby("airfoil", sort=True)[CST_COLS + ["fold"] + extra].first()
     names, fold = af.index.to_numpy(), af["fold"].to_numpy()
 
     d = cdist(*(2 * [corpus.surfaces(af[CST_COLS].to_numpy(np.float64), te=False)]), metric="chebyshev")
@@ -59,12 +62,19 @@ def main() -> None:
             diff = (both[f"{t}_a"] - both[f"{t}_b"]).abs()
             r[f"|Δ{t}| labels"] = float(diff.mean()) if len(both) else np.nan
         r["cl error a"], r["cl error b"] = cl_err[a], cl_err[b]
+        r["te a"], r["te b"] = af.at[a, "te_thickness"], af.at[b, "te_thickness"]
+        for c in extra:
+            r[f"{c} a"], r[f"{c} b"] = af.at[a, c], af.at[b, c]
         rows.append(r)
     pairs = pd.DataFrame(rows).sort_values("|Δcl| labels", ascending=False)
 
     q = pairs["|Δcl| labels"].quantile([0.5, 0.9])
     over = int((pairs["|Δcl| labels"] > HEADLINE_CL).sum())
     cross = pairs[~pairs["same fold"]]
+    dte = (pairs["te a"] - pairs["te b"]).abs()
+    big = pairs["|Δcl| labels"] > HEADLINE_CL
+    te_line = (f"\nTrailing-edge thickness difference, median: {dte[big].median():.5f} chord for the "
+               f"{int(big.sum())} pairs above, {dte[~big].median():.5f} for the rest.")
     rho = np.nan
     if len(cross) > 2:
         e = cross[["cl error a", "cl error b"]].mean(axis=1)
@@ -72,7 +82,7 @@ def main() -> None:
     summary = (f"label |Δcl| between the two copies: median {q[0.5]:.4f}, 90 % {q[0.9]:.4f}; "
                f"{over} of {len(pairs)} pairs disagree by more than the served networks' cl MAE "
                f"({HEADLINE_CL}).\nPairs in different folds: rank correlation between the label "
-               f"disagreement and the two airfoils' mean out-of-fold cl error: {rho:.2f}.")
+               f"disagreement and the two airfoils' mean out-of-fold cl error: {rho:.2f}." + te_line)
     print(pairs.head(20).to_string(index=False, float_format=lambda v: f"{v:.4f}"))
     print(f"\n{summary}")
 
