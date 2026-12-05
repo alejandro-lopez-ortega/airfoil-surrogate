@@ -280,6 +280,10 @@ Dockerfile   the serving image; .dockerignore keeps data/, .git and the caches o
 
 ## License
 
-The generated dataset: CC BY 4.0, with the upstream terms of the UIUC database
-and XFOIL — see [data card §1](docs/DATA_CARD_v2.md#1-dataset-summary).
-Code and the trained networks in `models/`: MIT ([LICENSE](LICENSE)).
+- **Code and the trained networks in `models/`:** MIT ([LICENSE](LICENSE)).
+- **The data this project generated** (XFOIL polars, CST fits, results): CC BY 4.0. It covers what this
+  project computed and grants no rights in the airfoil coordinates. See [data card §1](docs/DATA_CARD_v2.md#1-dataset-summary).
+- **The airfoil coordinate files are covered by neither.** The files in `data/raw/uiuc/` and
+  `src/airfoil_surrogate/examples/` come from the [UIUC Airfoil Coordinates Database](https://m-selig.ae.illinois.edu/ads/coord_database.html)
+  (UIUC Applied Aerodynamics Group). They are not under any license and are included with Prof. Michael Selig's
+  permission so the pipeline can be reproduced. For any other use, get them from the database. See [NOTICE](NOTICE).
