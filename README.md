@@ -36,25 +36,29 @@ splits by Reynolds number: [`results/m3_models_v2.md`](results/m3_models_v2.md).
 | **MLP, tuned (1024 × 5)** — the served model's five networks | **0.034** | **0.00191** | **0.0045** |
 | NeuralFoil `large` — reference, not a contest | 0.033 | 0.00190 | 0.0049 |
 - **What is served:** the average of the five fold networks, with their spread
-  returned beside each prediction. The numbers above are each network's error on
-  airfoils it never saw. The average is expected to do at least as well, but that
-  can't be measured on this corpus: every UIUC airfoil was in the training set of
-  four of the five, so a demo on a UIUC section will look better than these numbers.
+  returned beside each prediction. The numbers above are each network's error on airfoils it never saw. The served model averages the five,
+and the average does better: in a nested run (for each fold, four networks trained without it, each also
+without one more fold), the average of four scored cl 0.0296 on airfoils none of them saw, against 0.0360
+for one network alone, 18 % lower ([band](results/m6_calibration_band_v2.md)). The served five, each trained
+on more airfoils, should do at least as well on a new shape. A demo on a UIUC section looks better still:
+every UIUC airfoil was in the training set of four of the five.
 - The tuned MLP beats the GBM in every fold. Its hyperparameters were chosen
   on validation data only: a 30-run sweep, recorded in
   `results/m3_mlp_sweep_v2.csv`. The GBM was never tuned, so MLP-untuned vs
   GBM is the like-for-like comparison.
 - NeuralFoil was trained on XFOIL output that very likely includes these same
   sections, so it is a reference point, not a fair competitor.
-- **Known failure modes, open work:** flexible models extrapolate badly on rare
-    shapes (`fx62k153`) and in rare flow regimes (`goe531` at Re 1×10⁵), and a few
-    rotated sections carry a ~3° α-frame mismatch between the shape inputs and the
-    labels (`stcyr234`). The served model measures α from the chord line and reports
-    the file's rotation (`norm_rotation_deg`, positive = nose-up); relabelling the
-    training data is open work. The served model has no output clamp. The page
-    shows the networks' disagreement and the closest training airfoil beside every
-    polar; calibrating either against error is open work. Details: the
-    [M3 write-up](results/m3_summary.md), §3.4–3.5.
+- Known failure modes, open work:** flexible models extrapolate badly on rare
+    shapes (`fx62k153`) and in rare flow regimes (`goe531` at Re 1×10⁵), and rotated
+    sections carry an α-frame mismatch between the shape inputs and the labels: XFOIL
+    measured α in each file's own frame, while the shape inputs use the chord line. About
+    30 airfoils are rotated by more than 1°, `stcyr234` by 3.7°. The clearest case is one
+    section filed twice: `sc1095r8` is `sc1094r8` drawn 1.0° nose-down, and its XFOIL cl is
+    0.11 lower at every angle at Re ≥ 1×10⁶ ([twins](results/m6_twin_labels_v2.md)). The
+    served model measures α from the chord line and reports the file's rotation
+    (`norm_rotation_deg`, positive = nose-up); relabelling the training data (XFOIL rerun
+    on the fitted shapes, α from the chord line) is planned next. The served model has no
+    output clamp. Details: the [M3 write-up](results/m3_summary.md), §3.4–3.5.
 
 ## Data
 
@@ -71,10 +75,10 @@ The raw UIUC coordinates (`data/raw/`), all processed data (`data/processed/`)
 and the fitted networks (`models/`) are versioned with [DVC](https://dvc.org).
 Git tracks one small pointer file per folder, `data/raw.dvc`, `data/processed.dvc`
 and `models.dvc`, holding a hash of the folder's contents, and `dvc pull` fetches
-the files that match it. The default DVC remote is a folder on the development
-machine; a private Backblaze B2 bucket (`dvc pull -r backup`) holds an off-site
-copy. Both need the author's credentials, so `dvc pull` works only for the
-author; a public remote is planned for M6. The other
+the files that match it. The project's default DVC remote is a public, read-only
+Backblaze B2 bucket, so `dvc pull` works for anyone, with no account or
+credentials. The author's machine keeps its own local remote; writing to the
+bucket needs the author's keys, which are not in the repository. The other
 anchors every result depends on are in git: the manifests, the fold file and the
 training configuration in `configs/`, and the results.
 
@@ -266,20 +270,28 @@ Dockerfile   the serving image; .dockerignore keeps data/, .git and the caches o
   machine, and its saved networks reload to the same predictions on the GPU;
   run on a CPU they differ by up to ~3e-6. LightGBM is not bit-for-bit from run
   to run; its tree counts are stable and its MAE to ~1e-5.
-- **CI checks the code, not the numbers.** The runner has no GPU and no access to
-  the data, so the data gates run on the development machine, by hand before
-  every merge, until a public DVC remote exists (M6).
+- **CI checks the code, not the numbers.** The runner has no GPU, so the data gates (`pytest -m data`) run on
+  the development machine, by hand before every merge. They also pass from a fresh clone that pulls the public
+  data with no credentials: 10 passed in 522 s (24 Nov 2026).
 - **The live demo is a demo, not a service.** It is unauthenticated; `/polar` accepts 60 calls a minute per address; one instance sleeps when idle and takes about 30 s to wake; reloading the page forgets the uploaded file. It runs on Google's Free Trial, which ends in February 2027.
-- **The page's band and closest-airfoil line are not calibrated.** The band is the
-  spread of the five networks; on a corpus airfoil four of the five trained on the
-  shape, so it is narrow. Whether either tracks error on new shapes is to be measured
-  after M5.
+- **The page's band and closest-airfoil line, measured** (M6:
+  [distance](results/m6_calibration_distance_v2.md), [band](results/m6_calibration_band_v2.md)). Both track
+  error; neither is an interval. The farther a shape is from its closest training airfoil, the larger the
+  error: cl MAE about 0.025 within 0.005 chord, 0.052 at 0.01–0.02, 0.14 beyond 0.02. The networks' spread
+  ranks errors well (rank correlation 0.80 per airfoil) but is narrow: about two thirds of cl errors fall
+  within 1.4 × the spread, and a 95 % band would need 4.4 ×. The closest-airfoil distance ignores
+  trailing-edge thickness, so a blunt and a sharp version of one section read as the same, though their
+  XFOIL polars can differ by up to 0.1 in cl.
 - **Hyperparameter selection** used fold 0's validation split, whose training
   side overlaps other folds' test airfoils, so it is not nested. The effect is
   far below the noise, but it is stated.
 
 ## License
 
-The generated dataset: CC BY 4.0, with the upstream terms of the UIUC database
-and XFOIL — see [data card §1](docs/DATA_CARD_v2.md#1-dataset-summary).
-Code and the trained networks in `models/`: MIT ([LICENSE](LICENSE)).
+- **Code and the trained networks in `models/`:** MIT ([LICENSE](LICENSE)).
+- **The data this project generated** (XFOIL polars, CST fits, results): CC BY 4.0. It covers what this
+  project computed and grants no rights in the airfoil coordinates. See [data card §1](docs/DATA_CARD_v2.md#1-dataset-summary).
+- **The airfoil coordinate files are covered by neither.** The files in `data/raw/uiuc/` and
+  `src/airfoil_surrogate/examples/` come from the [UIUC Airfoil Coordinates Database](https://m-selig.ae.illinois.edu/ads/coord_database.html)
+  (UIUC Applied Aerodynamics Group). They are not under any license and are included with Prof. Michael Selig's
+  permission so the pipeline can be reproduced. For any other use, get them from the database. See [NOTICE](NOTICE).

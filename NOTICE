@@ -1,0 +1,19 @@
+Third-party material in this repository
+
+The MIT License in LICENSE covers the code and the trained networks in models/.
+It does not cover the airfoil coordinate files listed below.
+
+Airfoil coordinates
+  data/raw/uiuc/                          (versioned with DVC; fetched by `dvc pull`)
+  src/airfoil_surrogate/examples/*.dat
+
+  Source: UIUC Airfoil Coordinates Database, UIUC Applied Aerodynamics Group
+  https://m-selig.ae.illinois.edu/ads/coord_database.html
+
+  These files are not under any license. They are redistributed here with the
+  permission of Prof. Michael Selig (December 2026), so that the pipeline can be
+  reproduced. For any other use, obtain them from the database.
+
+XFOIL
+  XFOIL (Mark Drela and Harold Youngren, GNU GPL) is run as a separate program to
+  compute the polars. It is not included in or redistributed with this repository.
