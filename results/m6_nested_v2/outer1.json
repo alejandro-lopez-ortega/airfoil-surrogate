@@ -1,0 +1,54 @@
+{
+ "commit": "33a8aee",
+ "dirty": false,
+ "params": {
+  "hidden": [
+   1024,
+   1024,
+   1024,
+   1024,
+   1024
+  ],
+  "lr": 0.001,
+  "weight_decay": 0.01,
+  "batch_size": 1024,
+  "max_epochs": 500,
+  "patience": 30
+ },
+ "clamp": false,
+ "seed": 42,
+ "members": [
+  {
+   "held_out": 0,
+   "train_airfoils": 769,
+   "val_airfoils": 192,
+   "best_epoch": 121,
+   "seconds": 24.7,
+   "cl_mae": 0.037769914455750064
+  },
+  {
+   "held_out": 2,
+   "train_airfoils": 771,
+   "val_airfoils": 193,
+   "best_epoch": 114,
+   "seconds": 23.4,
+   "cl_mae": 0.038001156108221114
+  },
+  {
+   "held_out": 3,
+   "train_airfoils": 771,
+   "val_airfoils": 193,
+   "best_epoch": 134,
+   "seconds": 27.0,
+   "cl_mae": 0.0388652710070916
+  },
+  {
+   "held_out": 4,
+   "train_airfoils": 770,
+   "val_airfoils": 193,
+   "best_epoch": 106,
+   "seconds": 22.3,
+   "cl_mae": 0.039655352748626686
+  }
+ ]
+}
