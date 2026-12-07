@@ -2516,3 +2516,86 @@ M6 = public release, due 20 Dec; working deadline 17 Dec.
 - Public data: B2 bucket `airfoil-surrogate-dvc` made public (24 Nov). Caps page shows storage and download caps only, both No Cap (transactions are free). DVC remote `public` (HTTPS, read-only) is the project default (`df03e39`); `localstore` stays the default on this machine via `.dvc/config.local`.
 - **Gate:** fresh clone of `m6-release`, no `config.local`, `uv sync`, `dvc pull` from the public bucket, `uv run pytest -m data`: 10 passed in 522 s.
 Download cap $1/day (101 GB: 1 GB free daily, then $0.01/GB); storage uncapped. The gate's pull showed as 147 MB.
+
+## 2026-11-27 — M6: calibration (block 5) and same-shape twins
+
+Guesses first (mine / Claude's): distance–error rank correlation 0.5 / 0.3; spread–error 0.5 / 0.4, error
+larger than the spread / 1.5× the spread; the average 10 % better than the worst network / 12 % better than a
+typical one. `scripts/calibrate_confidence.py`, run at 33a8aee, clean. The first run (65be9d6, NOTES uncommitted)
+was reproduced exactly, nested training included.
+
+- **Distance** to the closest training airfoil predicts error: rank correlation 0.52 for cl (cd 0.37, cm 0.57).
+  cl MAE 0.023–0.026 within 0.005 chord, 0.031 at 0.005–0.01, 0.052 at 0.01–0.02, 0.144 beyond 0.02 (26 airfoils).
+- **Nested run** (for each fold, 4 networks trained without it, each also without one more fold): one network
+  0.0360 (gate passed), their average 0.0296, 18 % better than a typical network and 20 % better than the worst.
+  The served average is probably better on new shapes than the headline 0.0337, which is one network per airfoil.
+- **The spread** ranks errors well (0.50 per row, 0.80 per airfoil) but is too narrow as a band: ±1 spread covers
+  56 % of cl errors, ±2 covers 81 %. A 68 % band is ±1.36 spread; a 95 % band needs ±4.4.
+- **Leak check redone with the leading-edge term:** 128 same-section twins across folds (not 81) and 580 close
+  relatives (not 417). Two fits of one section can split the nose between le_weight and the first weights.
+  cl MAE without the 128: 0.0343. Conclusion unchanged; README counts to update.
+- **Same shape, different labels** (`scripts/twin_labels.py`, dce71c2): 82 pairs within 0.002 chord; 17 differ in cl
+  labels by more than the headline error. Where an identical copy was trained on, cl error is 0.012 (median of 15).
+  - 16 pairs differ in trailing-edge thickness (median label Δcl 0.028). The network sees te_thickness and mostly
+    copes; the page's distance leaves it out, so its "same section" message can be wrong for blunt vs sharp versions.
+  - 9 pairs differ in coordinate noise (0.037). In all 9 the noisier file has the larger error: the model sees the
+    smooth CST fit, XFOIL saw the bumps.
+  - 57 differ in neither (0.012).
+- **sc1094r8 / sc1095r8**, the worst pair: one section drawn twice, sc1095r8 rotated −0.997° (and its file starts
+  at x = 0.9835). The driver sends no NORM, so XFOIL saw one shape at two incidences: cl 0.11–0.12 lower at every
+  angle at Re ≥ 1e6 (std ≤ 0.009). The α-frame mismatch (14 Sep) on one shape; drawn nose-down, cl lower, so
+  α_chord = α_file + norm_rotation_deg. Check against the 30 Sep stcyr234 note.
+- **Guesses:** both correlations mine; both of us underestimated the average.
+
+**Open:** relabel α in the chord-line frame (data v3, everything retrained) or keep it as a stated limitation;
+first measure its cost to the headline. The page's distance and trailing-edge thickness. Page wording for the
+spread (a ranking; ±1.4× ≈ two in three). A write-up "next" item: run XFOIL on the CST-reconstructed shapes, so
+labels and inputs agree by construction, as NeuralFoil's training data does.
+
+Decided: the data rebuild (XFOIL on CST shapes, α from the chord line, twins filtered, new folds) is the milestone after M6; M6 ships v2 with the α-frame mismatch measured.
+## 2026-11-27 — Decided: labels on the fitted shapes (data v3), after M6
+
+- Proposal (mine): fit every section in CST-18, take α from the chord line, run XFOIL on the fitted shape written
+  back to coordinates (twins filtered), redo the folds, retrain. XFOIL then sees exactly the shape the network sees,
+  as in NeuralFoil's data. Fixes the α frame, coordinate noise and trailing-edge mismatches at once.
+- Trade: the surrogate becomes "XFOIL on the CST-18 version of each UIUC section"; for a poorly fitted file the
+  label belongs to the fit. Acceptable: fit residual median 0.0006 chord, 90th percentile 0.0016.
+- Self-checks for the rerun: clean files (rotation ≈ 0, low residual) reproduce their v2 labels to about the panel
+  study's spread (median |Δcl| 0.0017); rotated files shift by ~0.11 in cl per degree; sc1095r8 matches sc1094r8.
+- Timing: a new milestone after M6. M6 ships v2 with the mismatch measured and this as the next step.
+
+## 2026-12-04 — M6: coordinate licensing; edits via github.dev
+
+- Prof. Selig replied: the UIUC coordinate files are not under any license (not MIT); redistributing them with the
+  repo is fine; he asked for the link once it is live.
+- `NOTICE` (new): MIT covers the code and the networks, not the coordinate files in `data/raw/uiuc/` and
+  `src/airfoil_surrogate/examples/`, which are redistributed with his permission. XFOIL (GPL) runs as a separate
+  program and is not redistributed. README License section and both data cards' License row corrected to match.
+- README also updated: calibration measured, the α-frame case (sc1094r8 / sc1095r8), the public DVC remote, CI.
+- Edited in github.dev, away from this machine: 12bf195, 9a3a143.
+
+## 2026-12-05 — M6: write-up drafted
+
+- AIAA-paper register, impersonal voice: Abstract, Nomenclature, I–IX, Appendix, Acknowledgments, References.
+  Drafted with Claude from the records and short interviews; I–VIII reviewed.
+- New figures: the failure cases' shapes (file points, the CST fit, the closest training airfoil), the pipeline,
+  error against distance. goe531 (14.7 % camber, 33 points) and s9104 (14.6 %) are crescent sections among the most
+  isolated shapes in the corpus (0.057 and 0.062 chord from their closest training airfoils): rare shapes, not only
+  suspect labels.
+- s9104 at Re 1e7 starts at α = −0.5° with cl 1.85; thin-airfoil theory for a parabolic camber line of its height
+  gives 1.78 there. Its 1e7 labels may be attached flow on an extreme section, its 1e6 labels (0.52–0.59) separated
+  flow. Not decidable from XFOIL alone: a RANS check of a few extreme sections is proposed, not a milestone.
+- Decided: no clipping and no clip option; residual learning on the linear baseline is a candidate; extensions in
+  order: Re range, compressibility, wider α, n_crit as an input.
+
+## 2026-12-06 — M6: merge, write-up checks, a vacuous data gate fixed
+
+- This machine held an unfinished merge of the 4 Dec commits; concluded as 660e6ce.
+- Write-up checks: optimizer AdamW; the funnel's 13 structural exclusions confirmed in `m2_excluded.csv` (4 also too
+  thin); per-point iteration counts were not recorded; XFOIL's `DERO` (GDES menu) levels the chord line, `NORM` only
+  toggles normalization, and the driver sends neither.
+- s9104's file rotation is −0.06°, not 3.6° as the 5 Dec draft said (a degrees-to-degrees conversion). Corrected.
+- **Bug: `test_cst_gates` was vacuous.** It asserted that "0.5580" appeared in the output of `fit_cst.py --gates`,
+  which prints that reference on every run. It now parses NeuralFoil's CL (0.558004) and asserts |Δ| < 0.02 against
+  XFOIL's 0.5580; a planted 0.6 fails it (d606826). The claim held all along; the test did not check it.
+- `pytest -m data` with the fixed gate: ⟨fill in: N passed in S s⟩.
