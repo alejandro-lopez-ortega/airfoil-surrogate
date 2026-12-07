@@ -2598,4 +2598,4 @@ Decided: the data rebuild (XFOIL on CST shapes, α from the chord line, twins fi
 - **Bug: `test_cst_gates` was vacuous.** It asserted that "0.5580" appeared in the output of `fit_cst.py --gates`,
   which prints that reference on every run. It now parses NeuralFoil's CL (0.558004) and asserts |Δ| < 0.02 against
   XFOIL's 0.5580; a planted 0.6 fails it (d606826). The claim held all along; the test did not check it.
-- `pytest -m data` with the fixed gate: ⟨fill in: N passed in S s⟩.
+- `pytest -m data` with the fixed gate: 10 passed in 591 s.
