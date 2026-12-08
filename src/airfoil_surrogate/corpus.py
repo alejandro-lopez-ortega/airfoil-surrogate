@@ -24,7 +24,10 @@ also includes the leading-edge term (since 10 Nov: without it, sections that
 differ only at the nose read as identical), which changes shapes only near the
 nose, so the thresholds are kept.
 
-This is a statement about geometry only. It says nothing about error.
+The distance itself is geometry. M6 measured how the networks' error grows with
+it (write-up Sec. VII.C, results/m6_calibration_distance_v2.md): MAE in cl of
+0.023-0.031 within 0.01 chord, 0.052 at 0.01-0.02 (1.6 times the corpus value)
+and 0.144 beyond 0.02 (4.3 times). describe() warns beyond FAR and VERY_FAR.
 """
 
 from __future__ import annotations
@@ -41,6 +44,8 @@ WEIGHTS = [f"u{i}" for i in range(8)] + [f"l{i}" for i in range(8)]
 PARAMS = WEIGHTS + ["le_weight", "te_thickness"]      # the 18 CST numbers, in this order
 SAME_SECTION = 0.002
 CLOSE_RELATIVE = 0.005
+FAR = 0.01          # M6 calibration: beyond this, cl error about 1.6 times the corpus value
+VERY_FAR = 0.02     # and beyond this, about 4 times (write-up Sec. VII.C)
 
 # The chord grid, dense at both edges, and the pieces of the CST shape on it.
 # N1 = 0.5, N2 = 1, eight weights per side: the dataset's settings (geometry.py).
@@ -112,4 +117,10 @@ def describe(result: tuple[str, float] | None) -> str:
         return f"{text}: the same section, so this shape is in the training set"
     if d < CLOSE_RELATIVE:
         return f"{text}: a close relative"
+    if d > VERY_FAR:
+        return (f"{text} ⚠⚠ farther than 2 % chord: in tests, errors here were about "
+                "4 times the typical value")
+    if d > FAR:
+        return (f"{text} ⚠ farther than 1 % chord: in tests, errors here were about "
+                "1.6 times the typical value")
     return text

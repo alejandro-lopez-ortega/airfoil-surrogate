@@ -121,6 +121,25 @@ def test_no_flags_means_no_hollow_markers(n0012_file, surrogate):
     assert not any(ln.get_markerfacecolor() == "none" for ax in fig.get_axes() for ln in ax.get_lines())
 
 
+def test_the_band_is_the_spread_times_its_calibrated_factor(n0012_file, surrogate):
+    """The band is BAND_FACTOR times the spread, per coefficient, as in the write-up's
+    Table 7; the drag band is taken in log10(cd), where the networks predict it."""
+    k = ui.BAND_FACTOR
+    assert k == {"cl": 1.36, "log10_cd": 1.63, "cm": 1.51}
+    polar, _, _, name, re, *_ = ui.run_polar(n0012_file, 6.0, surrogate)
+    ax_cl, ax_cd, ax_cm, _ = ui.polar_figure(polar, name, re).get_axes()
+    cases = [
+        (ax_cl, "cl", lambda v: v),
+        (ax_cd, "log10_cd", lambda v: 10.0**v),          # the axis shows cd itself
+        (ax_cm, "cm", lambda v: v),
+    ]
+    for ax, col, on_axis in cases:
+        mid, s = polar[col], polar[f"{col}_spread"]
+        y = ax.collections[0].get_paths()[0].vertices[:, 1]
+        assert y.min() == pytest.approx(on_axis(mid - k[col] * s).min(), rel=1e-5, abs=1e-7)
+        assert y.max() == pytest.approx(on_axis(mid + k[col] * s).max(), rel=1e-5, abs=1e-7)
+
+
 def test_the_contour_is_the_file_and_its_fit(n0012_file, surrogate):
     """The file's points, normalised to a unit chord, and the CST reconstruction: on
     the analytic NACA 0012 they agree to the fit's own error. One line per element,
@@ -207,10 +226,13 @@ def test_every_shipped_shapes_file_finds_its_own_airfoils():
             assert d < 1e-8
 
 
-def test_describe_uses_the_leak_check_thresholds():
+def test_describe_uses_the_leak_check_and_calibration_thresholds():
     assert "in the training set" in corpus.describe(("x", 0.001))
     assert "close relative" in corpus.describe(("x", 0.004))
-    assert corpus.describe(("x", 0.02)) == "x, 2.00 % chord away"
+    assert corpus.describe(("x", 0.008)) == "x, 0.80 % chord away"
+    far, very_far = corpus.describe(("x", 0.015)), corpus.describe(("x", 0.03))
+    assert "⚠" in far and "⚠⚠" not in far and "1.6 times" in far
+    assert "⚠⚠" in very_far and "4 times" in very_far
     assert "not available" in corpus.describe(None)
 
 

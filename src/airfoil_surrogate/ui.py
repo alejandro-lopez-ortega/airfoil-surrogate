@@ -8,9 +8,14 @@ so /polar, /health and /docs answer exactly as before; the page takes the rest.
 
 The page calls predict_polar in this process (decision 1): the same function
 behind POST /polar, with the same refusals, shown as a red message on the page
-instead of a 422. It makes no claim about error (decision 5): the band is how
-much the five networks disagree, and the closest training airfoil is a distance
-in shape, nothing more.
+instead of a 422.
+
+Since M6, both indicators on the page are read against measured error (write-up
+Sec. VII), replacing M5's decision 5, which made no claim about error. The band is
+the spread of the five networks times BAND_FACTOR, the multiple that contained
+XFOIL's value in about two out of three cases on airfoils the networks had not seen.
+The closest training airfoil's distance is flagged beyond 0.01 and 0.02 chord,
+where the error was measured to grow (corpus.describe).
 """
 
 from __future__ import annotations
@@ -38,7 +43,11 @@ from airfoil_surrogate.surrogate import Surrogate, predict_polar
 EXAMPLES_DIR = Path(__file__).parent / "examples"
 EXAMPLES = [EXAMPLES_DIR / f"{n}.dat" for n in ("n0012", "clarky", "e423")]
 
-BAND_LABEL = "disagreement between the five networks (±1 std)"
+# The multiple of the five networks' spread that contained XFOIL's value in 68 % of
+# cases, measured with four nested networks on airfoils none of them had seen
+# (M6 calibration, results/m6_calibration_band_v2.md; write-up Table 7).
+BAND_FACTOR = {"cl": 1.36, "log10_cd": 1.63, "cm": 1.51}
+BAND_LABEL = "contains XFOIL's value in about 2 out of 3 cases"
 COLOR = "#1f5fa8"
 FLAG_COLOR = "#c0392b"
 
@@ -48,11 +57,15 @@ A fast stand-in for XFOIL. Upload an airfoil's coordinates (a `.dat` file in Sel
 as in the UIUC database), pick a Reynolds number, and get the polar the networks predict
 XFOIL would compute: α from −5° to 15°, measured from the chord line.
 
-The shaded band is how much the five networks disagree with each other. It is not an error
-bar. Hollow red markers are predictions outside the range of values the networks were
+The shaded band is the spread of the five networks, widened so that, on airfoils they had
+not seen, it contained XFOIL's value in about two out of three cases (less often where it is
+narrowest). Read it as a ranking: a wider band marks a less reliable prediction, and a miss
+can be much larger than the band. Hollow red markers are predictions outside the range of values the networks were
 trained on. The contour shows your file's points, the 18-number shape fit the networks actually
 see, and the closest airfoil they were trained on: if the fit strays from your points, the
-polar is for the fit, not for your file.
+polar is for the fit, not for your file. Errors grow with the distance to the closest
+training airfoil: in tests, beyond 1 % of chord they were about 1.6 times the typical value,
+and beyond 2 %, about 4 times.
 
 This demo sleeps when nobody is using it: the first load after a quiet spell takes about 30 seconds.
 """
@@ -135,11 +148,12 @@ def polar_figure(polar: pd.DataFrame, name: str, re: float) -> Figure:
     cd = 10.0**lcd
 
     # cd's spread lives in log10(cd), where the networks predict it: the band is
-    # 10**(log10_cd +- spread), a factor either side rather than a difference.
+    # 10**(log10_cd +- k * spread), a factor either side rather than a difference.
+    k_cl, k_cd, k_cm = BAND_FACTOR["cl"], BAND_FACTOR["log10_cd"], BAND_FACTOR["cm"]
     panels = [
-        (ax_cl, cl, cl - s_cl, cl + s_cl, "$c_l$"),
-        (ax_cd, cd, 10.0 ** (lcd - s_lcd), 10.0 ** (lcd + s_lcd), "$c_d$"),
-        (ax_cm, cm, cm - s_cm, cm + s_cm, "$c_m$"),
+        (ax_cl, cl, cl - k_cl * s_cl, cl + k_cl * s_cl, "$c_l$"),
+        (ax_cd, cd, 10.0 ** (lcd - k_cd * s_lcd), 10.0 ** (lcd + k_cd * s_lcd), "$c_d$"),
+        (ax_cm, cm, cm - k_cm * s_cm, cm + k_cm * s_cm, "$c_m$"),
     ]
     for ax, y, lo, hi, label in panels:
         ax.fill_between(a, lo, hi, color=COLOR, alpha=0.25, lw=0, label=BAND_LABEL)
