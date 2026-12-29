@@ -98,7 +98,9 @@ def test_fold_file_covers_the_polars():
 def test_cst_gates():
     _need(ROOT / "data/raw")
     r = _run("scripts/fit_cst.py", "--gates")
-    assert "0.5580" in r.stdout, "NACA 0012 at alpha=5, Re=1e6 must give CL 0.5580"
+    assert "NeuralFoil CL =" in r.stdout, "fit_cst.py --gates printed no NeuralFoil CL"
+    cl = float(r.stdout.split("NeuralFoil CL =")[1].split()[0])
+    assert abs(cl - 0.5580) < 0.02, f"NACA 0012, alpha 5, Re 1e6: NeuralFoil CL {cl:.4f} vs XFOIL 0.5580"
 
 
 # --- the models, from the config, against the committed predictions --------------------

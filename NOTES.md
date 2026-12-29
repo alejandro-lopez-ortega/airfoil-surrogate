@@ -1265,7 +1265,7 @@ M3 week 2, evening, a day ahead of plan. Closes the decision Session C left open
 
 `STOP_METRIC = "val_mae"`, from here on — seed study, five-fold run, Friday's sweep.
 
-Why: under val MSE one airfoil (b707b, 128 sigma, ill-conditioned CST fit) was 43% of the stopping criterion. MAE gives every row linear pull instead of quadratic, and it is the metric we report. Same move as in CFD: don't declare convergence off a global residual that one unimportant corner of the mesh dominates — watch the quantities you will report. (The morning's StarCCM+ review with the intern: residuals flat because of one small region irrelevant to the reported results.)
+Why: under val MSE one airfoil (b707b, 128 sigma, ill-conditioned CST fit) was 43% of the stopping criterion. MAE gives every row linear pull instead of quadratic, and it is the metric we report. Same move as in CFD: don't declare convergence off a global residual that one unimportant corner of the mesh dominates — watch the quantities you will report.
 
 Scope: STOPPING only. The training loss stays MSE (decision 5). Down-weighting bad rows in training — Huber — is a different question (it changes what the model learns, not which epoch is kept) and stays parked. MAE excludes nothing: b707b still counts, linearly.
 
@@ -1436,7 +1436,7 @@ GAP_MAX NOT set; step 3 NOT run.
 
 ## 2026-09-24 Session E — v2: screens, card, dataset, both models 
 
-M3 week 2. A hard day at work (a CFD case that blew up at every start), planned as a light session, turned into the full v2 build. Everything below is committed.
+M3 week 2. Planned as a light session, turned into the full v2 build. Everything below is committed.
 
 ### Point coverage: two screens, not one
 
@@ -1543,7 +1543,7 @@ Top ten all at 1e5 / 3e5; goe531 and l1003 appear at both; Göttingen recurs (go
 - The sweep (week-2 gate item still open) and the one comparison table with NeuralFoil and error correlation (the other).
 ## 2026-09-25 Session F — Seed study v2, the sweep, the tuned MLP, the table 
 
-M3 week 2. Started after solving the intern's CFD case in the morning. Closes the week-2 gate: the sweep (chosen on validation only, 30 of 30 runs recorded) and the one comparison table.
+M3 week 2. Closes the week-2 gate: the sweep (chosen on validation only, 30 of 30 runs recorded) and the one comparison table.
 
 ### Seed study on v2 (v0, fold 0)
 
@@ -2017,8 +2017,7 @@ folds, today) · pytest and ruff in GitHub Actions: week 3.
 
 ## 2026-10-26 — M5 week 1, Monday: decisions; features, bundle and geometry into the package
 
-Branch `m5-package`. Mon–Wed of the week's plan done in one evening. Checklist:
-`claude/M5_week1_checklist.md`.
+Branch `m5-package`. Mon–Wed of the week's plan done in one evening. 
 
 ### Decisions, confirmed before any code
 
@@ -2167,7 +2166,7 @@ Hours today: ⟨1⟩
 
 ## 2026-11-02 — M5 week 2, Monday: the API, the `train` group, the image (Mon–Wed in one session)
 
-Branch `m5-api`. Checklist: `claude/M5_week2_checklist.md`. The week's gate passed on Monday.
+Branch `m5-api`. The week's gate passed on Monday.
 
 ### Decisions, confirmed before any code
 
@@ -2317,7 +2316,7 @@ Hours: Mon ~2, Wed ~0.5. Week total ~2.5 against ~7 budgeted.
 ## 2026-11-09 — M5 week 3, Monday: decisions revisited; Gradio in
 
 Checklist rewritten after going through the six decisions one by one; the first
-draft was over-scoped (`claude/M5_week3_checklist.md`). Week goal: a page where a
+draft was over-scoped. Week goal: a page where a
 user uploads a .dat and gets a polar, from the same container as the API; plus one
 speed table against XFOIL.
 
@@ -2406,7 +2405,7 @@ Week 3's gate met Tuesday; Mon–Thu done in two evenings. Hours: ⟨0.5⟩ for 
 
 ## 2026-11-16 — M5 week 4, Monday: rehearsal at home, the account, the image online, deployed (Mon–Wed in one session)
 
-Checklist: `claude/M5_week4_checklist.md`. The week's gate passed on Monday.
+The week's gate passed on Monday.
 
 ### Decisions (all agreed)
 1. Deploy last week's image (`m5w3`) unchanged first; changes ship as later revisions.
@@ -2438,7 +2437,6 @@ Reference for 3 on this machine: 13.9 ms per polar at 2 threads (bench_latency, 
 
 ### Setup
 - GitHub token had expired (`git pull`: "Invalid username or token"). New classic token, scopes repo + workflow, expiry after 20 Dec. Old one cleared with `git credential reject`.
-- Committed the week 3 and week 4 checklists into `notebooks/`.
 - gcloud 593.0.0 (apt, google-cloud-cli).
 - Google Cloud account `airfoilsurrogate@gmail.com`, Free Trial from 16 Nov ($300, 90 days, ends ~14 Feb 2027). Asked for a card as an identity check.
 - Google created an organization (`airfoilsurrogate-org`) with "My First Project". The console's New project form didn't create a project (no notification), so My First Project was renamed `airfoil-surrogate`. ID: `project-bc3b68b8-da7e-45c2-8cf` (permanent).
@@ -2473,7 +2471,7 @@ Hours: ~1.5 (15:11–16:38).
 ### The sleep test, from the logs
 - `curl /health` at 12:20: 0.39 s, so the server was already awake. The logs show why: it woke at 12:18 when I reloaded the old tab on my phone.
 - Startups (`gcloud run services logs read … --log-filter='textPayload:"Application startup complete"'`), UTC:
-  00:17, 00:28, 00:32 (revisions 1–3, Mon), 01:15, 01:41, 02:08 (visits, mostly my wife), nothing for 18 hours, 20:18 (me, today).
+  00:17, 00:28, 00:32 (revisions 1–3, Mon), 01:15, 01:41, 02:08 (visits), nothing for 18 hours, 20:18 (me, today).
 - **Cold start = the wait of each request that woke the server** (`gcloud logging read … httpRequest.latency>"3s"`):
   28.9, 28.9, 30.0, 31.3 s → **~30 s**. Guess 1: neither (Claude's 12 s closer than my 5 s).
   At home the container starts in 3–5 s. On Cloud Run: ~2 GB of image over Google's network, and Python, torch, aerosandbox and Gradio imported on vCPUs 5–7× slower than the Ryzen.
@@ -2502,3 +2500,102 @@ Hours: ~1.5 (15:11–16:38).
 - Week 4 hours: Mon ~1.5, Tue ~1. M5 total ≈ ⟨⟩.
 
 Hours today: ~1.
+
+## 2026-11-23 — M6 week 1: decisions
+
+M6 = public release, due 20 Dec; working deadline 17 Dec.
+
+1. **Code license: MIT**, covering the five trained networks in `models/` too. The dataset stays CC BY 4.0.
+2. **Calibration:** this week, error against distance to the closest training airfoil, from the committed predictions; the nested run if there's room after the write-up outline.
+3. **Public data:** the existing B2 bucket goes public; a read-only HTTP remote becomes the DVC default, `localstore` stays the default on this machine.
+4. **What goes public:** the repo with its history and these notes, minus a few personal lines; the weekly checklists come out of the tree (they stay in history).
+5. **Where the write-up lives:** decided in the week of 7 Dec; `docs/WRITEUP.md` meanwhile.
+
+- History check: gitleaks 8.30.1, 98 commits, no leaks. `.dvc/config.local` never committed. One identity in the commits (personal address). Largest files ever committed: nine results parquet files, 2–12 MB each, ~75 MB in all; no data or models.
+- Tidied for release: three work references, one family reference; the weekly checklists untracked and ignored.
+- Public data: B2 bucket `airfoil-surrogate-dvc` made public (24 Nov). Caps page shows storage and download caps only, both No Cap (transactions are free). DVC remote `public` (HTTPS, read-only) is the project default (`df03e39`); `localstore` stays the default on this machine via `.dvc/config.local`.
+- **Gate:** fresh clone of `m6-release`, no `config.local`, `uv sync`, `dvc pull` from the public bucket, `uv run pytest -m data`: 10 passed in 522 s.
+Download cap $1/day (101 GB: 1 GB free daily, then $0.01/GB); storage uncapped. The gate's pull showed as 147 MB.
+
+## 2026-11-27 — M6: calibration (block 5) and same-shape twins
+
+Guesses first (mine / Claude's): distance–error rank correlation 0.5 / 0.3; spread–error 0.5 / 0.4, error
+larger than the spread / 1.5× the spread; the average 10 % better than the worst network / 12 % better than a
+typical one. `scripts/calibrate_confidence.py`, run at 33a8aee, clean. The first run (65be9d6, NOTES uncommitted)
+was reproduced exactly, nested training included.
+
+- **Distance** to the closest training airfoil predicts error: rank correlation 0.52 for cl (cd 0.37, cm 0.57).
+  cl MAE 0.023–0.026 within 0.005 chord, 0.031 at 0.005–0.01, 0.052 at 0.01–0.02, 0.144 beyond 0.02 (26 airfoils).
+- **Nested run** (for each fold, 4 networks trained without it, each also without one more fold): one network
+  0.0360 (gate passed), their average 0.0296, 18 % better than a typical network and 20 % better than the worst.
+  The served average is probably better on new shapes than the headline 0.0337, which is one network per airfoil.
+- **The spread** ranks errors well (0.50 per row, 0.80 per airfoil) but is too narrow as a band: ±1 spread covers
+  56 % of cl errors, ±2 covers 81 %. A 68 % band is ±1.36 spread; a 95 % band needs ±4.4.
+- **Leak check redone with the leading-edge term:** 128 same-section twins across folds (not 81) and 580 close
+  relatives (not 417). Two fits of one section can split the nose between le_weight and the first weights.
+  cl MAE without the 128: 0.0343. Conclusion unchanged; README counts to update.
+- **Same shape, different labels** (`scripts/twin_labels.py`, dce71c2): 82 pairs within 0.002 chord; 17 differ in cl
+  labels by more than the headline error. Where an identical copy was trained on, cl error is 0.012 (median of 15).
+  - 16 pairs differ in trailing-edge thickness (median label Δcl 0.028). The network sees te_thickness and mostly
+    copes; the page's distance leaves it out, so its "same section" message can be wrong for blunt vs sharp versions.
+  - 9 pairs differ in coordinate noise (0.037). In all 9 the noisier file has the larger error: the model sees the
+    smooth CST fit, XFOIL saw the bumps.
+  - 57 differ in neither (0.012).
+- **sc1094r8 / sc1095r8**, the worst pair: one section drawn twice, sc1095r8 rotated −0.997° (and its file starts
+  at x = 0.9835). The driver sends no NORM, so XFOIL saw one shape at two incidences: cl 0.11–0.12 lower at every
+  angle at Re ≥ 1e6 (std ≤ 0.009). The α-frame mismatch (14 Sep) on one shape; drawn nose-down, cl lower, so
+  α_chord = α_file + norm_rotation_deg. Check against the 30 Sep stcyr234 note.
+- **Guesses:** both correlations mine; both of us underestimated the average.
+
+**Open:** relabel α in the chord-line frame (data v3, everything retrained) or keep it as a stated limitation;
+first measure its cost to the headline. The page's distance and trailing-edge thickness. Page wording for the
+spread (a ranking; ±1.4× ≈ two in three). A write-up "next" item: run XFOIL on the CST-reconstructed shapes, so
+labels and inputs agree by construction, as NeuralFoil's training data does.
+
+Decided: the data rebuild (XFOIL on CST shapes, α from the chord line, twins filtered, new folds) is the milestone after M6; M6 ships v2 with the α-frame mismatch measured.
+## 2026-11-27 — Decided: labels on the fitted shapes (data v3), after M6
+
+- Proposal (mine): fit every section in CST-18, take α from the chord line, run XFOIL on the fitted shape written
+  back to coordinates (twins filtered), redo the folds, retrain. XFOIL then sees exactly the shape the network sees,
+  as in NeuralFoil's data. Fixes the α frame, coordinate noise and trailing-edge mismatches at once.
+- Trade: the surrogate becomes "XFOIL on the CST-18 version of each UIUC section"; for a poorly fitted file the
+  label belongs to the fit. Acceptable: fit residual median 0.0006 chord, 90th percentile 0.0016.
+- Self-checks for the rerun: clean files (rotation ≈ 0, low residual) reproduce their v2 labels to about the panel
+  study's spread (median |Δcl| 0.0017); rotated files shift by ~0.11 in cl per degree; sc1095r8 matches sc1094r8.
+- Timing: a new milestone after M6. M6 ships v2 with the mismatch measured and this as the next step.
+
+## 2026-12-04 — M6: coordinate licensing; edits via github.dev
+
+- Prof. Selig replied: the UIUC coordinate files are not under any license (not MIT); redistributing them with the
+  repo is fine; he asked for the link once it is live.
+- `NOTICE` (new): MIT covers the code and the networks, not the coordinate files in `data/raw/uiuc/` and
+  `src/airfoil_surrogate/examples/`, which are redistributed with his permission. XFOIL (GPL) runs as a separate
+  program and is not redistributed. README License section and both data cards' License row corrected to match.
+- README also updated: calibration measured, the α-frame case (sc1094r8 / sc1095r8), the public DVC remote, CI.
+- Edited in github.dev, away from this machine: 12bf195, 9a3a143.
+
+## 2026-12-05 — M6: write-up drafted
+
+- AIAA-paper register, impersonal voice: Abstract, Nomenclature, I–IX, Appendix, Acknowledgments, References.
+  Drafted with Claude from the records and short interviews; I–VIII reviewed.
+- New figures: the failure cases' shapes (file points, the CST fit, the closest training airfoil), the pipeline,
+  error against distance. goe531 (14.7 % camber, 33 points) and s9104 (14.6 %) are crescent sections among the most
+  isolated shapes in the corpus (0.057 and 0.062 chord from their closest training airfoils): rare shapes, not only
+  suspect labels.
+- s9104 at Re 1e7 starts at α = −0.5° with cl 1.85; thin-airfoil theory for a parabolic camber line of its height
+  gives 1.78 there. Its 1e7 labels may be attached flow on an extreme section, its 1e6 labels (0.52–0.59) separated
+  flow. Not decidable from XFOIL alone: a RANS check of a few extreme sections is proposed, not a milestone.
+- Decided: no clipping and no clip option; residual learning on the linear baseline is a candidate; extensions in
+  order: Re range, compressibility, wider α, n_crit as an input.
+
+## 2026-12-06 — M6: merge, write-up checks, a vacuous data gate fixed
+
+- This machine held an unfinished merge of the 4 Dec commits; concluded as 660e6ce.
+- Write-up checks: optimizer AdamW; the funnel's 13 structural exclusions confirmed in `m2_excluded.csv` (4 also too
+  thin); per-point iteration counts were not recorded; XFOIL's `DERO` (GDES menu) levels the chord line, `NORM` only
+  toggles normalization, and the driver sends neither.
+- s9104's file rotation is −0.06°, not 3.6° as the 5 Dec draft said (a degrees-to-degrees conversion). Corrected.
+- **Bug: `test_cst_gates` was vacuous.** It asserted that "0.5580" appeared in the output of `fit_cst.py --gates`,
+  which prints that reference on every run. It now parses NeuralFoil's CL (0.558004) and asserts |Δ| < 0.02 against
+  XFOIL's 0.5580; a planted 0.6 fails it (d606826). The claim held all along; the test did not check it.
+- `pytest -m data` with the fixed gate: 10 passed in 591 s.

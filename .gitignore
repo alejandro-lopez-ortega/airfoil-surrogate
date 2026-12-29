@@ -21,3 +21,6 @@ results/m3_mlp_preds_*.parquet
 
 # MLflow's local store (M4 week 2): an index of runs, rebuilt by rerunning
 mlflow.db
+
+# weekly working plans: kept locally, not published
+notebooks/*checklist*
